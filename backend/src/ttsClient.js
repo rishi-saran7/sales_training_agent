@@ -4,6 +4,28 @@ const log = require('./lib/logger');
 // Deepgram TTS REST endpoint for generating speech from text.
 // Docs: https://developers.deepgram.com/docs/text-to-speech
 
+function selectVoice(persona_sex, persona_age) {
+  try {
+    const sex = typeof persona_sex === 'string' ? persona_sex.toLowerCase().trim() : '';
+    const ageMatch = typeof persona_age === 'string' ? persona_age.match(/\d+/) : null;
+    const age = ageMatch ? parseInt(ageMatch[0], 10) : 35;
+
+    if (sex === 'female') {
+      if (age <= 30) return 'aura-stella-en';
+      if (age <= 50) return 'aura-asteria-en';
+      return 'aura-hera-en';
+    }
+    if (sex === 'male') {
+      if (age <= 30) return 'aura-orpheus-en';
+      if (age <= 50) return 'aura-orion-en';
+      return 'aura-zeus-en';
+    }
+    return 'aura-asteria-en';
+  } catch (_) {
+    return 'aura-asteria-en';
+  }
+}
+
 const DEEPGRAM_TTS_URL = 'api.deepgram.com';
 const DEEPGRAM_TTS_PATH = '/v1/speak';
 
@@ -89,4 +111,4 @@ class TtsClient {
   }
 }
 
-module.exports = { TtsClient };
+module.exports = { TtsClient, selectVoice };

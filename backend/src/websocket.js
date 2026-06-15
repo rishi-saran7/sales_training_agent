@@ -2,7 +2,7 @@ const { WebSocketServer } = require('ws');
 const { randomUUID } = require('crypto');
 const { DeepgramClient } = require('./deepgramClient');
 const { LlmClient } = require('./llmClient');
-const { TtsClient } = require('./ttsClient');
+const { TtsClient, selectVoice } = require('./ttsClient');
 const { supabase } = require('./lib/supabase');
 const { computeMetrics } = require('./metricsEngine');
 const { computeVoiceMetrics } = require('./voiceMetrics');
@@ -265,6 +265,8 @@ function setupWebsocket(server) {
     let autoDifficultyEnabled = true;
     let currentDifficulty = DIFFICULTY_CONFIG.defaultLevel;
     let difficultyAverages = null;
+    let customScenarioId = null;
+    let selectedVoice = 'aura-asteria-en';
 
     // ── Conversation intelligence tracking ──────────────────────
     let interruptionCount = 0;
@@ -468,6 +470,7 @@ function setupWebsocket(server) {
           const audioBuffer = await ttsClient.generateSpeech(safeResponse, {
             encoding: 'linear16',
             sampleRate: 16000,
+            model: selectedVoice,
           });
           endTtsTimer();
 
@@ -691,7 +694,7 @@ function setupWebsocket(server) {
             .insert({
               session_id: sessionId,
               user_id: currentUserId,
-              scenario: activeScenario ? activeScenario.name : 'Unknown',
+              scenario: activeScenario ? (customScenarioId ? `custom:${activeScenario.name}` : activeScenario.name) : 'Unknown',
               call_duration: callDurationMs,
               transcript,
               feedback: feedbackForStorage,
@@ -828,6 +831,7 @@ function setupWebsocket(server) {
             break;
           }
           activeScenario = scenario;
+          selectedVoice = selectVoice(null, null);
           resetConversationForScenario(scenario);
           log.info(`[scenario] Scenario selected: ${scenario.name}`);
           break;
@@ -835,11 +839,39 @@ function setupWebsocket(server) {
         case MESSAGE_TYPES.USER_AUDIO_START: {
           (async () => {
             if (!scenarioLocked) {
-              const difficultyContext = await resolveDifficulty();
-              const scenarioWithDifficulty = difficultyContext.applyModifier
-                ? buildScenarioWithDifficulty(activeScenario, difficultyContext.level)
-                : activeScenario;
-              startCallWithScenario(scenarioWithDifficulty, difficultyContext);
+              if (parsed.scenario === 'custom' && typeof parsed.customScenarioId === 'string') {
+                const csId = parsed.customScenarioId;
+                if (!supabase) {
+                  ws.send(JSON.stringify({ type: 'error', message: 'Supabase not configured' }));
+                  return;
+                }
+                const { data: csData, error: csError } = await supabase
+                  .from('custom_scenarios')
+                  .select('polished_prompt, title, persona_sex, persona_age')
+                  .eq('id', csId)
+                  .eq('status', 'active')
+                  .maybeSingle();
+
+                if (csError || !csData) {
+                  ws.send(JSON.stringify({ type: 'error', message: 'Custom scenario not found or inactive' }));
+                  return;
+                }
+
+                customScenarioId = csId;
+                selectedVoice = selectVoice(csData.persona_sex || null, csData.persona_age || null);
+                const builtScenario = { id: 'custom', name: csData.title, systemPrompt: BASE_CUSTOMER_PROMPT + '\n\n' + csData.polished_prompt + ROLE_COMPLIANCE_SUFFIX };
+                const difficultyContext = await resolveDifficulty();
+                const scenarioWithDifficulty = difficultyContext.applyModifier
+                  ? buildScenarioWithDifficulty(builtScenario, difficultyContext.level)
+                  : builtScenario;
+                startCallWithScenario(scenarioWithDifficulty, difficultyContext);
+              } else {
+                const difficultyContext = await resolveDifficulty();
+                const scenarioWithDifficulty = difficultyContext.applyModifier
+                  ? buildScenarioWithDifficulty(activeScenario, difficultyContext.level)
+                  : activeScenario;
+                startCallWithScenario(scenarioWithDifficulty, difficultyContext);
+              }
             }
             coachHintSentForTurn = false;
             streamState.active = true;
@@ -1095,6 +1127,8 @@ function setupWebsocket(server) {
           log.info('[ws] Call reset received, clearing session state');
           callEnded = false;
           scenarioLocked = false;
+          customScenarioId = null;
+          selectedVoice = 'aura-asteria-en';
           activeScenario = SCENARIO_MAP.price_sensitive_small_business;
           resetConversationForScenario(activeScenario);
           sessionId = null;

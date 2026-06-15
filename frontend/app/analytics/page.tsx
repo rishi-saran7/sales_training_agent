@@ -98,6 +98,28 @@ type UnassignedUser = {
   email: string;
 };
 
+type CustomScenario = {
+  id: string;
+  title: string;
+  persona_name: string | null;
+  persona_age: string | null;
+  persona_sex: string | null;
+  persona_tone: string | null;
+  persona_behaviour: string | null;
+  persona_situation: string | null;
+  persona_objections: string | null;
+  persona_goal: string | null;
+  polished_prompt: string | null;
+  assigned_to: string | null;
+  status: string;
+  created_at: string;
+};
+
+type TraineeItem = {
+  user_id: string;
+  email: string;
+};
+
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
 export default function AnalyticsPage() {
@@ -116,6 +138,24 @@ export default function AnalyticsPage() {
   const [inviteLoading, setInviteLoading] = useState<boolean>(false);
   const [teamLoading, setTeamLoading] = useState<boolean>(false);
   const [teamError, setTeamError] = useState<string>("");
+
+  // Custom scenario builder state
+  const [customScenarios, setCustomScenarios] = useState<CustomScenario[]>([]);
+  const [scenariosLoading, setScenariosLoading] = useState<boolean>(false);
+  const [scenarioModalOpen, setScenarioModalOpen] = useState<boolean>(false);
+  const [editingScenario, setEditingScenario] = useState<CustomScenario | null>(null);
+  const [scenarioForm, setScenarioForm] = useState({
+    title: "", persona_name: "", persona_age: "", persona_sex: "",
+    persona_tone: "", persona_behaviour: "", persona_situation: "",
+    persona_objections: "", persona_goal: "", assigned_to: "" as string,
+  });
+  const [polishedPrompt, setPolishedPrompt] = useState<string>("");
+  const [polishLoading, setPolishLoading] = useState<boolean>(false);
+  const [polishError, setPolishError] = useState<string>("");
+  const [saveScenarioLoading, setSaveScenarioLoading] = useState<boolean>(false);
+  const [saveScenarioError, setSaveScenarioError] = useState<string>("");
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [traineeList, setTraineeList] = useState<TraineeItem[]>([]);
 
   // Complaint modal state (trainer can file complaints against trainees)
   const [showComplaintModal, setShowComplaintModal] = useState(false);
@@ -167,7 +207,11 @@ export default function AnalyticsPage() {
         setRole(orgInfo.role || "");
         setOrganizationName(orgInfo.organizationName || "");
         if (orgInfo.role === "trainer") {
-          await loadTeamData(authToken);
+          await Promise.all([
+            loadTeamData(authToken),
+            loadCustomScenarios(authToken),
+            loadTraineeList(authToken),
+          ]);
           setLoading(false);
           return;
         }
@@ -260,6 +304,35 @@ export default function AnalyticsPage() {
     }>;
   }
 
+  async function loadCustomScenarios(token: string) {
+    setScenariosLoading(true);
+    try {
+      const res = await fetch(`${API_BASE}/api/scenarios`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) throw new Error("Failed to load scenarios");
+      const payload = await res.json();
+      setCustomScenarios(Array.isArray(payload?.scenarios) ? payload.scenarios : []);
+    } catch (err) {
+      console.error("Failed to load scenarios", err);
+    } finally {
+      setScenariosLoading(false);
+    }
+  }
+
+  async function loadTraineeList(token: string) {
+    try {
+      const res = await fetch(`${API_BASE}/api/scenarios/trainee-list`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const payload = await res.json();
+      setTraineeList(Array.isArray(payload?.trainees) ? payload.trainees : []);
+    } catch (err) {
+      console.error("Failed to load trainee list", err);
+    }
+  }
+
   async function loadTeamData(token: string) {
     setTeamLoading(true);
     setTeamError("");
@@ -315,6 +388,113 @@ export default function AnalyticsPage() {
       setTeamError("Failed to assign trainee");
     } finally {
       setInviteLoading(false);
+    }
+  }
+
+  function openNewScenarioModal() {
+    setEditingScenario(null);
+    setScenarioForm({
+      title: "", persona_name: "", persona_age: "", persona_sex: "",
+      persona_tone: "", persona_behaviour: "", persona_situation: "",
+      persona_objections: "", persona_goal: "", assigned_to: "",
+    });
+    setPolishedPrompt("");
+    setPolishError("");
+    setSaveScenarioError("");
+    setScenarioModalOpen(true);
+  }
+
+  function openEditScenarioModal(scenario: CustomScenario) {
+    setEditingScenario(scenario);
+    setScenarioForm({
+      title: scenario.title || "",
+      persona_name: scenario.persona_name || "",
+      persona_age: scenario.persona_age || "",
+      persona_sex: scenario.persona_sex || "",
+      persona_tone: scenario.persona_tone || "",
+      persona_behaviour: scenario.persona_behaviour || "",
+      persona_situation: scenario.persona_situation || "",
+      persona_objections: scenario.persona_objections || "",
+      persona_goal: scenario.persona_goal || "",
+      assigned_to: scenario.assigned_to || "",
+    });
+    setPolishedPrompt(scenario.polished_prompt || "");
+    setPolishError("");
+    setSaveScenarioError("");
+    setScenarioModalOpen(true);
+  }
+
+  function closeScenarioModal() {
+    setScenarioModalOpen(false);
+    setEditingScenario(null);
+  }
+
+  async function handlePolish() {
+    if (!scenarioForm.title || !scenarioForm.persona_situation) {
+      setPolishError("Title and Situation are required before polishing.");
+      return;
+    }
+    setPolishLoading(true);
+    setPolishError("");
+    try {
+      const res = await fetch(`${API_BASE}/api/scenarios/polish`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify(scenarioForm),
+      });
+      if (!res.ok) throw new Error("Failed");
+      const payload = await res.json();
+      setPolishedPrompt(payload.polished_prompt || "");
+    } catch {
+      setPolishError("Failed to polish scenario. Please try again.");
+    } finally {
+      setPolishLoading(false);
+    }
+  }
+
+  async function handleSaveScenario() {
+    if (!scenarioForm.title || !scenarioForm.persona_situation) {
+      setSaveScenarioError("Title and Situation are required.");
+      return;
+    }
+    if (!polishedPrompt) {
+      setSaveScenarioError("Please click Polish & Fix Grammar before saving.");
+      return;
+    }
+    setSaveScenarioLoading(true);
+    setSaveScenarioError("");
+    try {
+      const body = { ...scenarioForm, assigned_to: scenarioForm.assigned_to || null, polished_prompt: polishedPrompt };
+      const url = editingScenario
+        ? `${API_BASE}/api/scenarios/${editingScenario.id}`
+        : `${API_BASE}/api/scenarios`;
+      const method = editingScenario ? "PATCH" : "POST";
+      const res = await fetch(url, {
+        method,
+        headers: { Authorization: `Bearer ${authToken}`, "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (!res.ok) throw new Error("Failed");
+      closeScenarioModal();
+      await loadCustomScenarios(authToken);
+    } catch {
+      setSaveScenarioError("Failed to save scenario. Please try again.");
+    } finally {
+      setSaveScenarioLoading(false);
+    }
+  }
+
+  async function handleDeleteScenario(scenarioId: string) {
+    try {
+      const res = await fetch(`${API_BASE}/api/scenarios/${scenarioId}`, {
+        method: "DELETE",
+        headers: { Authorization: `Bearer ${authToken}` },
+      });
+      if (!res.ok) throw new Error("Failed");
+      setDeleteConfirmId(null);
+      await loadCustomScenarios(authToken);
+    } catch {
+      console.error("Failed to delete scenario");
     }
   }
 
@@ -509,6 +689,7 @@ export default function AnalyticsPage() {
         </header>
 
         {role === "trainer" && (
+          <>
           <section
             style={{
               display: "flex",
@@ -640,6 +821,92 @@ export default function AnalyticsPage() {
               </>
             )}
           </section>
+
+          {/* Custom Scenarios */}
+          <section
+            style={{
+              display: "flex",
+              flexDirection: "column",
+              gap: "1.5rem",
+              padding: "1.5rem",
+              borderRadius: "18px",
+              background: "rgba(15, 23, 42, 0.85)",
+              border: "1px solid rgba(148, 163, 184, 0.15)",
+            }}
+          >
+            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+              <h2 style={{ margin: 0, fontSize: "1.5rem" }}>Custom Scenarios</h2>
+              <button
+                onClick={openNewScenarioModal}
+                style={{
+                  padding: "0.5rem 1.1rem",
+                  borderRadius: "10px",
+                  border: "none",
+                  background: "rgba(34, 197, 94, 0.85)",
+                  color: "white",
+                  cursor: "pointer",
+                  fontWeight: 600,
+                  fontSize: "0.9rem",
+                }}
+              >
+                ＋ New Scenario
+              </button>
+            </div>
+
+            {scenariosLoading ? (
+              <div style={{ padding: "1rem", borderRadius: "12px", background: "rgba(15, 23, 42, 0.7)" }}>
+                Loading scenarios...
+              </div>
+            ) : customScenarios.length === 0 ? (
+              <div style={{ padding: "1rem", borderRadius: "12px", background: "rgba(15, 23, 42, 0.7)", opacity: 0.75 }}>
+                No custom scenarios yet. Create one to get started.
+              </div>
+            ) : (
+              <div style={{ overflowX: "auto" }}>
+                <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.9rem" }}>
+                  <thead>
+                    <tr>
+                      {["Title", "Assigned To", "Status", "Actions"].map((h) => (
+                        <th key={h} style={{ padding: "0.6rem 0.75rem", textAlign: "left", borderBottom: "1px solid rgba(148,163,184,0.2)", opacity: 0.7, fontWeight: 600, fontSize: "0.8rem", textTransform: "uppercase", letterSpacing: "0.05em" }}>{h}</th>
+                      ))}
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {customScenarios.map((scenario) => (
+                      <tr key={scenario.id} style={{ borderBottom: "1px solid rgba(148,163,184,0.1)" }}>
+                        <td style={{ padding: "0.6rem 0.75rem" }}>{scenario.title}</td>
+                        <td style={{ padding: "0.6rem 0.75rem" }}>
+                          {scenario.assigned_to
+                            ? (traineeList.find((t) => t.user_id === scenario.assigned_to)?.email || scenario.assigned_to)
+                            : "All Trainees"}
+                        </td>
+                        <td style={{ padding: "0.6rem 0.75rem" }}>
+                          <span style={{ padding: "0.2rem 0.5rem", borderRadius: "999px", fontSize: "0.75rem", fontWeight: 600, background: scenario.status === "active" ? "rgba(34,197,94,0.2)" : "rgba(148,163,184,0.2)", color: scenario.status === "active" ? "#86efac" : "#94a3b8" }}>
+                            {scenario.status}
+                          </span>
+                        </td>
+                        <td style={{ padding: "0.6rem 0.75rem" }}>
+                          {deleteConfirmId === scenario.id ? (
+                            <span style={{ display: "inline-flex", gap: "0.5rem", alignItems: "center", fontSize: "0.85rem" }}>
+                              Are you sure?
+                              <button onClick={() => handleDeleteScenario(scenario.id)} style={{ padding: "0.25rem 0.6rem", borderRadius: "6px", border: "none", background: "#ef4444", color: "white", cursor: "pointer", fontWeight: 600, fontSize: "0.8rem" }}>Yes, Delete</button>
+                              <button onClick={() => setDeleteConfirmId(null)} style={{ padding: "0.25rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", cursor: "pointer", fontSize: "0.8rem" }}>Cancel</button>
+                            </span>
+                          ) : (
+                            <span style={{ display: "inline-flex", gap: "0.5rem" }}>
+                              <button onClick={() => openEditScenarioModal(scenario)} style={{ padding: "0.25rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(148,163,184,0.3)", background: "transparent", color: "#7dd3fc", cursor: "pointer", fontWeight: 600, fontSize: "0.8rem" }}>Edit</button>
+                              <button onClick={() => setDeleteConfirmId(scenario.id)} style={{ padding: "0.25rem 0.6rem", borderRadius: "6px", border: "1px solid rgba(239,68,68,0.3)", background: "transparent", color: "#fca5a5", cursor: "pointer", fontWeight: 600, fontSize: "0.8rem" }}>Delete</button>
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+          </>
         )}
 
         {role !== "trainer" && loading && (
@@ -1126,6 +1393,110 @@ export default function AnalyticsPage() {
                 }}
               >
                 {complaintSending ? "Sending..." : "Submit Complaint"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Scenario Builder Modal */}
+      {scenarioModalOpen && (
+        <div
+          style={{ position: "fixed", top: 0, left: 0, right: 0, bottom: 0, background: "rgba(0,0,0,0.7)", display: "flex", alignItems: "center", justifyContent: "center", zIndex: 9999 }}
+          onClick={closeScenarioModal}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: "90%", maxWidth: "640px", maxHeight: "90vh", overflowY: "auto", padding: "2rem", borderRadius: "18px", background: "#0f172a", border: "1px solid rgba(148,163,184,0.2)", display: "flex", flexDirection: "column", gap: "1.25rem" }}
+          >
+            <h2 style={{ margin: 0, fontSize: "1.3rem", fontWeight: 700 }}>
+              {editingScenario ? "Edit Scenario" : "New Custom Scenario"}
+            </h2>
+
+            {/* Title */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+              <label style={{ fontSize: "0.85rem", fontWeight: 600 }}>Scenario Title *</label>
+              <input
+                type="text"
+                value={scenarioForm.title}
+                onChange={(e) => setScenarioForm((prev) => ({ ...prev, title: e.target.value }))}
+                placeholder="e.g. Skeptical CFO evaluating SaaS cost"
+                style={{ padding: "0.6rem 0.9rem", borderRadius: "10px", border: "1px solid rgba(148,163,184,0.2)", background: "rgba(2,6,23,0.6)", color: "#e2e8f0", fontSize: "0.9rem", outline: "none" }}
+              />
+            </div>
+
+            {/* Persona fields */}
+            {([
+              { key: "persona_name", label: "Persona Name", placeholder: "Give the customer a name (optional, e.g. Sarah)" },
+              { key: "persona_age", label: "Age", placeholder: "Describe the age of the customer (e.g. 45-year-old mid-career professional)" },
+              { key: "persona_sex", label: "Sex", placeholder: "Male / Female / Non-binary / Unspecified" },
+              { key: "persona_tone", label: "Tone", placeholder: "Describe the tone (e.g. aggressive and impatient, friendly but skeptical)" },
+              { key: "persona_behaviour", label: "Behaviour", placeholder: "How do they behave during the call? (e.g. interrupts often, asks many questions, is dismissive at first)" },
+              { key: "persona_situation", label: "Situation / Scenario *", placeholder: "What is this customer's current situation or pain point? (e.g. Their current software contract is expiring and they are evaluating vendors)" },
+              { key: "persona_objections", label: "Objections", placeholder: "What objections will they raise? (e.g. Price is too high, already happy with current vendor, needs board approval)" },
+              { key: "persona_goal", label: "What makes them say yes", placeholder: "What would make this customer agree to move forward? (e.g. A free trial, ROI proof, a discount for annual commitment)" },
+            ] as { key: keyof typeof scenarioForm; label: string; placeholder: string }[]).map(({ key, label, placeholder }) => (
+              <div key={key} style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+                <label style={{ fontSize: "0.85rem", fontWeight: 600 }}>{label}</label>
+                <textarea
+                  value={scenarioForm[key]}
+                  onChange={(e) => setScenarioForm((prev) => ({ ...prev, [key]: e.target.value }))}
+                  placeholder={placeholder}
+                  rows={2}
+                  style={{ padding: "0.6rem 0.9rem", borderRadius: "10px", border: "1px solid rgba(148,163,184,0.2)", background: "rgba(2,6,23,0.6)", color: "#e2e8f0", fontSize: "0.85rem", resize: "vertical", outline: "none" }}
+                />
+              </div>
+            ))}
+
+            {/* Assign To */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.4rem" }}>
+              <label style={{ fontSize: "0.85rem", fontWeight: 600 }}>Assign To</label>
+              <select
+                value={scenarioForm.assigned_to}
+                onChange={(e) => setScenarioForm((prev) => ({ ...prev, assigned_to: e.target.value }))}
+                style={{ padding: "0.6rem 0.9rem", borderRadius: "10px", border: "1px solid rgba(148,163,184,0.2)", background: "rgba(2,6,23,0.6)", color: "#e2e8f0", fontSize: "0.9rem" }}
+              >
+                <option value="">All Trainees in Organisation</option>
+                {traineeList.map((t) => (
+                  <option key={t.user_id} value={t.user_id}>{t.email}</option>
+                ))}
+              </select>
+            </div>
+
+            {/* Polish */}
+            <div style={{ display: "flex", flexDirection: "column", gap: "0.6rem" }}>
+              <button
+                onClick={handlePolish}
+                disabled={polishLoading}
+                style={{ padding: "0.6rem 1.1rem", borderRadius: "10px", border: "none", background: polishLoading ? "#374151" : "rgba(139,92,246,0.85)", color: "white", cursor: polishLoading ? "not-allowed" : "pointer", fontWeight: 600, fontSize: "0.9rem", alignSelf: "flex-start" }}
+              >
+                {polishLoading ? "Polishing..." : "✨ Polish & Fix Grammar"}
+              </button>
+              {polishError && <p style={{ margin: 0, color: "#fca5a5", fontSize: "0.85rem" }}>{polishError}</p>}
+              {polishedPrompt && !polishError && (
+                <div style={{ padding: "1rem", borderRadius: "12px", background: "rgba(34,197,94,0.08)", border: "1px solid rgba(34,197,94,0.25)" }}>
+                  <p style={{ margin: "0 0 0.5rem", fontWeight: 700, fontSize: "0.85rem", color: "#86efac" }}>✨ Polished Scenario Preview</p>
+                  <p style={{ margin: 0, fontSize: "0.85rem", lineHeight: 1.6, whiteSpace: "pre-wrap" }}>{polishedPrompt}</p>
+                </div>
+              )}
+            </div>
+
+            {saveScenarioError && <p style={{ margin: 0, color: "#fca5a5", fontSize: "0.85rem" }}>{saveScenarioError}</p>}
+
+            {/* Actions */}
+            <div style={{ display: "flex", gap: "0.75rem", justifyContent: "flex-end" }}>
+              <button
+                onClick={closeScenarioModal}
+                style={{ padding: "0.5rem 1rem", borderRadius: "10px", border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "#e2e8f0", cursor: "pointer", fontWeight: 600 }}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleSaveScenario}
+                disabled={saveScenarioLoading}
+                style={{ padding: "0.5rem 1rem", borderRadius: "10px", border: "none", background: saveScenarioLoading ? "#374151" : "rgba(34,197,94,0.85)", color: "white", cursor: saveScenarioLoading ? "not-allowed" : "pointer", fontWeight: 600 }}
+              >
+                {saveScenarioLoading ? "Saving..." : "Save Scenario"}
               </button>
             </div>
           </div>

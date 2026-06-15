@@ -165,6 +165,14 @@ const SCENARIOS = [
   },
 ];
 
+type CustomScenarioItem = {
+  id: string;
+  title: string;
+  assigned_to: string | null;
+  status: string;
+  persona_situation: string | null;
+};
+
 type StartRecordingOptions = {
   allowImmediateInterrupt?: boolean;
   reason?: "manual" | "auto";
@@ -188,6 +196,8 @@ export default function HomePage() {
   const [latestSessionId, setLatestSessionId] = useState<string | number | null>(null);
   const [scenarioId, setScenarioId] = useState<string>(SCENARIOS[0]?.id || "");
   const [scenarioLocked, setScenarioLocked] = useState<boolean>(false);
+  const [customScenarios, setCustomScenarios] = useState<CustomScenarioItem[]>([]);
+  const [selectedCustomScenario, setSelectedCustomScenario] = useState<CustomScenarioItem | null>(null);
   const [pastSessions, setPastSessions] = useState<PastSession[]>([]);
   const [sessionsLoading, setSessionsLoading] = useState<boolean>(false);
   const [sessionsError, setSessionsError] = useState<string>("");
@@ -290,7 +300,10 @@ export default function HomePage() {
     return agentSpeakingRef.current || isPlayingRef.current || audioQueueRef.current.length > 0;
   }
 
-  const activeScenario = SCENARIOS.find((scenario) => scenario.id === scenarioId) || SCENARIOS[0];
+  const activeStandardScenario = SCENARIOS.find((scenario) => scenario.id === scenarioId) || SCENARIOS[0];
+  const activeScenario = selectedCustomScenario
+    ? { id: selectedCustomScenario.id, name: selectedCustomScenario.title, description: selectedCustomScenario.persona_situation || "" }
+    : activeStandardScenario;
 
   // Helper to decode base64 audio to PCM16 samples.
   function base64ToFloat32Array(base64: string, sampleRate: number): Float32Array {
@@ -476,6 +489,32 @@ export default function HomePage() {
     }
 
     loadTrainerInfo();
+
+    return () => {
+      active = false;
+    };
+  }, [authLoading, authToken]);
+
+  useEffect(() => {
+    let active = true;
+
+    async function fetchCustomScenarios() {
+      if (authLoading || !authToken) return;
+      try {
+        const res = await fetch(`${API_BASE}/api/scenarios`, {
+          headers: { Authorization: `Bearer ${authToken}` },
+        });
+        if (!res.ok) return;
+        const payload = await res.json();
+        if (active) {
+          setCustomScenarios(Array.isArray(payload?.scenarios) ? payload.scenarios : []);
+        }
+      } catch {
+        // silently ignore
+      }
+    }
+
+    fetchCustomScenarios();
 
     return () => {
       active = false;
@@ -869,7 +908,7 @@ export default function HomePage() {
     }
 
     try {
-      const response = await fetch(`http://localhost:3001/api/report/${sessionId}`, {
+      const response = await fetch(`${API_BASE}/api/report/${sessionId}`, {
         headers: {
           Authorization: `Bearer ${authTokenRef.current}`,
         },
@@ -903,13 +942,15 @@ export default function HomePage() {
 
     await enableAudio();
 
-    if (!scenarioLocked && activeScenario) {
-      socketRef.current.send(
-        JSON.stringify({
-          type: MESSAGE_TYPES.SCENARIO_SELECT,
-          scenarioId: activeScenario.id,
-        })
-      );
+    if (!scenarioLocked) {
+      if (!selectedCustomScenario) {
+        socketRef.current.send(
+          JSON.stringify({
+            type: MESSAGE_TYPES.SCENARIO_SELECT,
+            scenarioId: activeStandardScenario.id,
+          })
+        );
+      }
       setScenarioLocked(true);
     }
 
@@ -999,11 +1040,21 @@ export default function HomePage() {
         sendAuthToken(authTokenRef.current);
       }
       socketRef.current.send(
-        JSON.stringify({
-          type: MESSAGE_TYPES.USER_AUDIO_START,
-          format: "pcm16",
-          sampleRate: TARGET_SAMPLE_RATE,
-        })
+        JSON.stringify(
+          selectedCustomScenario
+            ? {
+                type: MESSAGE_TYPES.USER_AUDIO_START,
+                format: "pcm16",
+                sampleRate: TARGET_SAMPLE_RATE,
+                scenario: "custom",
+                customScenarioId: selectedCustomScenario.id,
+              }
+            : {
+                type: MESSAGE_TYPES.USER_AUDIO_START,
+                format: "pcm16",
+                sampleRate: TARGET_SAMPLE_RATE,
+              }
+        )
       );
 
       recordingRef.current = { audioContext, mediaStream, sourceNode, workletNode, silentGain };
@@ -1084,6 +1135,7 @@ export default function HomePage() {
     setPartialTranscript("");
     setAgentSpeaking(false);
     setScenarioLocked(false);
+    setSelectedCustomScenario(null);
     clearCoachHint();
     socketRef.current?.send(JSON.stringify({ type: MESSAGE_TYPES.CALL_RESET }));
     console.log("Call reset");
@@ -1622,11 +1674,14 @@ export default function HomePage() {
         </div>
         <div style={{ marginTop: "1rem" }}>
           <label style={{ display: "block", fontSize: "0.85rem", opacity: 0.8, marginBottom: "0.35rem" }}>
-            Scenario Selection
+            Standard Scenarios
           </label>
           <select
             value={scenarioId}
-            onChange={(event) => setScenarioId(event.target.value)}
+            onChange={(event) => {
+              setScenarioId(event.target.value);
+              setSelectedCustomScenario(null);
+            }}
             disabled={scenarioLocked}
             style={{
               width: "100%",
@@ -1644,10 +1699,52 @@ export default function HomePage() {
               </option>
             ))}
           </select>
-          {activeScenario?.description && (
+          {!selectedCustomScenario && activeScenario?.description && (
             <p style={{ margin: "0.5rem 0 0", fontSize: "0.85rem", opacity: 0.75 }}>
               {activeScenario.description}
             </p>
+          )}
+          {customScenarios.length > 0 && (
+            <div style={{ marginTop: "1rem" }}>
+              <label style={{ display: "block", fontSize: "0.85rem", opacity: 0.8, marginBottom: "0.35rem" }}>
+                Custom Scenarios
+              </label>
+              <select
+                value={selectedCustomScenario?.id ?? ""}
+                onChange={(event) => {
+                  const val = event.target.value;
+                  if (val === "") {
+                    setSelectedCustomScenario(null);
+                  } else {
+                    const found = customScenarios.find((cs) => cs.id === val) ?? null;
+                    setSelectedCustomScenario(found);
+                    setScenarioId(SCENARIOS[0]?.id || "");
+                  }
+                }}
+                disabled={scenarioLocked}
+                style={{
+                  width: "100%",
+                  padding: "0.6rem 0.75rem",
+                  borderRadius: "8px",
+                  border: "1px solid rgba(255,255,255,0.2)",
+                  background: scenarioLocked ? "#1f2937" : "#0f1e36",
+                  color: "#e8eef5",
+                  cursor: scenarioLocked ? "not-allowed" : "pointer",
+                }}
+              >
+                <option value="">Select a custom scenario</option>
+                {customScenarios.map((cs) => (
+                  <option key={cs.id} value={cs.id}>
+                    {cs.title}{cs.assigned_to !== null ? " (Assigned to you)" : ""}
+                  </option>
+                ))}
+              </select>
+              {selectedCustomScenario?.persona_situation && (
+                <p style={{ margin: "0.5rem 0 0", fontSize: "0.85rem", opacity: 0.75 }}>
+                  {selectedCustomScenario.persona_situation}
+                </p>
+              )}
+            </div>
           )}
         </div>
         <div style={{ marginTop: "1.5rem", display: "flex", gap: "0.75rem" }}>

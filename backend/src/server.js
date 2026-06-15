@@ -2421,6 +2421,343 @@ app.get('/api/analytics', async (req, res) => {
   }
 });
 
+// === CUSTOM SCENARIOS ===
+
+// POST /api/scenarios/polish — call LLM to fix grammar/spelling and return a polished prompt
+app.post('/api/scenarios/polish', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+
+  const membership = await requireTrainer(user.id, res);
+  if (!membership) return;
+
+  const {
+    title, persona_name, persona_age, persona_sex, persona_tone,
+    persona_behaviour, persona_situation, persona_objections, persona_goal,
+  } = req.body || {};
+
+  const LLM_BASE_URL = process.env.LLM_BASE_URL || 'https://api.openai.com/v1/chat/completions';
+  const LLM_API_KEY = process.env.LLM_API_KEY;
+  const LLM_MODEL = process.env.LLM_MODEL || 'gpt-3.5-turbo';
+
+  const userMessage =
+    'Fix all spelling and grammar mistakes in the following sales training customer persona.\n' +
+    "Keep the trainer's intent exactly intact. Return ONLY the corrected and naturally\n" +
+    'formatted persona description as a single paragraph, ready to be used as an AI system\n' +
+    'prompt. Do not add any commentary or labels.\n\n' +
+    `Title: ${title || ''}\n` +
+    `Customer Name: ${persona_name || ''}\n` +
+    `Age: ${persona_age || ''}\n` +
+    `Sex: ${persona_sex || ''}\n` +
+    `Tone: ${persona_tone || ''}\n` +
+    `Behaviour: ${persona_behaviour || ''}\n` +
+    `Situation/Scenario: ${persona_situation || ''}\n` +
+    `Objections they will raise: ${persona_objections || ''}\n` +
+    `What would make them say yes: ${persona_goal || ''}`;
+
+  try {
+    const llmResponse = await fetch(LLM_BASE_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${LLM_API_KEY}`,
+      },
+      body: JSON.stringify({
+        model: LLM_MODEL,
+        messages: [{ role: 'user', content: userMessage }],
+        max_tokens: 500,
+        temperature: 0.3,
+        stream: false,
+      }),
+    });
+
+    if (!llmResponse.ok) {
+      const body = await llmResponse.text();
+      log.error('[scenarios] LLM polish failed: ' + body);
+      res.status(500).json({ error: 'Failed to polish scenario' });
+      return;
+    }
+
+    const json = await llmResponse.json();
+    const polished_prompt = ((json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content) || '').trim();
+    if (!polished_prompt) {
+      res.status(500).json({ error: 'Failed to polish scenario' });
+      return;
+    }
+
+    res.json({ polished_prompt });
+  } catch (err) {
+    log.error('[scenarios] Polish error: ' + (err.message || err));
+    res.status(500).json({ error: 'Failed to polish scenario' });
+  }
+});
+
+// POST /api/scenarios — save a custom scenario to the database
+app.post('/api/scenarios', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+
+  const membership = await requireTrainer(user.id, res);
+  if (!membership) return;
+
+  const {
+    title, persona_name, persona_age, persona_sex, persona_tone,
+    persona_behaviour, persona_situation, persona_objections, persona_goal,
+    polished_prompt, assigned_to,
+  } = req.body || {};
+
+  const { data: orgMember, error: orgError } = await supabase
+    .from('organization_members')
+    .select('organization_id')
+    .eq('user_id', user.id)
+    .eq('role', 'trainer')
+    .maybeSingle();
+
+  if (orgError || !orgMember) {
+    res.status(403).json({ error: 'Trainer organization not found' });
+    return;
+  }
+
+  const organization_id = orgMember.organization_id;
+
+  try {
+    const { data, error } = await supabase
+      .from('custom_scenarios')
+      .insert({
+        organization_id,
+        created_by: user.id,
+        assigned_to: assigned_to || null,
+        title,
+        persona_name: persona_name || null,
+        persona_age: persona_age || null,
+        persona_sex: persona_sex || null,
+        persona_tone: persona_tone || null,
+        persona_behaviour: persona_behaviour || null,
+        persona_situation: persona_situation || null,
+        persona_objections: persona_objections || null,
+        persona_goal: persona_goal || null,
+        raw_input: { title, persona_name, persona_age, persona_sex, persona_tone, persona_behaviour, persona_situation, persona_objections, persona_goal },
+        polished_prompt,
+        status: 'active',
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      log.error('[scenarios] Failed to save scenario: ' + (error?.message || error));
+      res.status(500).json({ error: 'Failed to save scenario' });
+      return;
+    }
+
+    res.json({ scenario: data });
+  } catch (err) {
+    log.error('[scenarios] Failed to save scenario: ' + (err.message || err));
+    res.status(500).json({ error: 'Failed to save scenario' });
+  }
+});
+
+// GET /api/scenarios — fetch scenarios available to the current user
+app.get('/api/scenarios', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+
+  try {
+    const membership = await getMembership(user.id);
+    if (!membership) {
+      res.json({ scenarios: [] });
+      return;
+    }
+
+    const orgId = membership.organization_id;
+
+    if (membership.role === 'trainer') {
+      const { data, error } = await supabase
+        .from('custom_scenarios')
+        .select('*')
+        .eq('organization_id', orgId)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        log.error('[scenarios] Failed to fetch scenarios: ' + (error.message || error));
+        res.status(500).json({ error: 'Failed to fetch scenarios' });
+        return;
+      }
+
+      res.json({ scenarios: data || [] });
+    } else {
+      const { data, error } = await supabase
+        .from('custom_scenarios')
+        .select('*')
+        .eq('organization_id', orgId)
+        .eq('status', 'active')
+        .or(`assigned_to.eq.${user.id},assigned_to.is.null`)
+        .order('created_at', { ascending: false });
+
+      if (error) {
+        log.error('[scenarios] Failed to fetch scenarios: ' + (error.message || error));
+        res.status(500).json({ error: 'Failed to fetch scenarios' });
+        return;
+      }
+
+      res.json({ scenarios: data || [] });
+    }
+  } catch (err) {
+    log.error('[scenarios] Failed to fetch scenarios: ' + (err.message || err));
+    res.status(500).json({ error: 'Failed to fetch scenarios' });
+  }
+});
+
+// PATCH /api/scenarios/:id — trainer updates a scenario
+app.patch('/api/scenarios/:id', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+
+  const membership = await requireTrainer(user.id, res);
+  if (!membership) return;
+
+  const scenarioId = req.params.id;
+
+  try {
+    const { data: existing, error: fetchError } = await supabase
+      .from('custom_scenarios')
+      .select('*')
+      .eq('id', scenarioId)
+      .eq('organization_id', membership.organization_id)
+      .maybeSingle();
+
+    if (fetchError || !existing) {
+      res.status(404).json({ error: 'Scenario not found' });
+      return;
+    }
+
+    const allowedFields = [
+      'title', 'persona_name', 'persona_age', 'persona_sex', 'persona_tone',
+      'persona_behaviour', 'persona_situation', 'persona_objections', 'persona_goal',
+      'polished_prompt', 'assigned_to', 'status',
+    ];
+
+    const updates = {};
+    for (const field of allowedFields) {
+      if (field in req.body) {
+        updates[field] = req.body[field];
+      }
+    }
+
+    const personaFields = ['title', 'persona_name', 'persona_age', 'persona_sex', 'persona_tone',
+      'persona_behaviour', 'persona_situation', 'persona_objections', 'persona_goal'];
+    const hasPersonaChange = personaFields.some((f) => f in updates);
+    if (hasPersonaChange) {
+      const current = existing.raw_input || {};
+      const merged = { ...current };
+      for (const f of personaFields) {
+        if (f in updates) merged[f] = updates[f];
+      }
+      updates.raw_input = merged;
+    }
+
+    updates.updated_at = new Date().toISOString();
+
+    const { data, error } = await supabase
+      .from('custom_scenarios')
+      .update(updates)
+      .eq('id', scenarioId)
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      log.error('[scenarios] Failed to update scenario: ' + (error?.message || error));
+      res.status(500).json({ error: 'Failed to update scenario' });
+      return;
+    }
+
+    res.json({ scenario: data });
+  } catch (err) {
+    log.error('[scenarios] Failed to update scenario: ' + (err.message || err));
+    res.status(500).json({ error: 'Failed to update scenario' });
+  }
+});
+
+// DELETE /api/scenarios/:id — trainer hard-deletes a custom scenario
+app.delete('/api/scenarios/:id', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+
+  const membership = await requireTrainer(user.id, res);
+  if (!membership) return;
+
+  const scenarioId = req.params.id;
+
+  try {
+    const { data: existing, error: fetchError } = await supabase
+      .from('custom_scenarios')
+      .select('id')
+      .eq('id', scenarioId)
+      .eq('organization_id', membership.organization_id)
+      .maybeSingle();
+
+    if (fetchError || !existing) {
+      res.status(404).json({ error: 'Scenario not found' });
+      return;
+    }
+
+    const { error } = await supabase
+      .from('custom_scenarios')
+      .delete()
+      .eq('id', scenarioId);
+
+    if (error) {
+      log.error('[scenarios] Failed to delete scenario: ' + (error.message || error));
+      res.status(500).json({ error: 'Failed to delete scenario' });
+      return;
+    }
+
+    res.json({ success: true });
+  } catch (err) {
+    log.error('[scenarios] Failed to delete scenario: ' + (err.message || err));
+    res.status(500).json({ error: 'Failed to delete scenario' });
+  }
+});
+
+// GET /api/scenarios/trainee-list — trainer fetches their trainee list for the assign-to dropdown
+app.get('/api/scenarios/trainee-list', async (req, res) => {
+  const user = await requireUser(req, res);
+  if (!user) return;
+
+  const membership = await requireTrainer(user.id, res);
+  if (!membership) return;
+
+  try {
+    const { data: members, error } = await supabase
+      .from('organization_members')
+      .select('user_id')
+      .eq('organization_id', membership.organization_id)
+      .eq('role', 'trainee');
+
+    if (error) {
+      log.error('[scenarios] Failed to fetch trainees: ' + (error.message || error));
+      res.status(500).json({ error: 'Failed to fetch trainee list' });
+      return;
+    }
+
+    const trainees = [];
+    for (const member of (members || [])) {
+      try {
+        const { data: userData, error: userError } = await supabase.auth.admin.getUserById(member.user_id);
+        if (!userError && userData?.user) {
+          trainees.push({ user_id: member.user_id, email: userData.user.email });
+        }
+      } catch (_) {
+        trainees.push({ user_id: member.user_id, email: member.user_id });
+      }
+    }
+
+    res.json({ trainees });
+  } catch (err) {
+    log.error('[scenarios] Failed to fetch trainee list: ' + (err.message || err));
+    res.status(500).json({ error: 'Failed to fetch trainee list' });
+  }
+});
+
 // ── Express error-handler (must be after all routes) ─────────────────────────
 app.use(errorMonitor.expressErrorHandler);
 
