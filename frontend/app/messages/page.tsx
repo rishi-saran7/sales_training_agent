@@ -351,6 +351,7 @@ export default function MessagesPage() {
   if (loading) {
     return (
       <main
+        data-legacy
         style={{
           minHeight: "100vh",
           display: "flex",
@@ -368,6 +369,7 @@ export default function MessagesPage() {
 
   return (
     <main
+      data-legacy
       style={{
         height: "100vh",
         display: "flex",

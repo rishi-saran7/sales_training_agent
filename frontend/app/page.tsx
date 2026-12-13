@@ -1158,6 +1158,7 @@ export default function HomePage() {
   if (authLoading || roleChecking) {
     return (
       <main
+        data-legacy
         style={{
           minHeight: "100vh",
           display: "flex",
@@ -1175,6 +1176,7 @@ export default function HomePage() {
 
   return (
     <main
+      data-legacy
       style={{
         minHeight: "100vh",
         display: "flex",

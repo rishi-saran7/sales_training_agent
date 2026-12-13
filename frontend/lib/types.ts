@@ -1,0 +1,274 @@
+// Shared types, copied verbatim from the page modules they were declared in.
+// Nothing imports this file yet; pages keep their local declarations until migrated.
+
+// ---- Home / call page (app/page.tsx) ----
+export type ConnectionStatus = "connecting" | "connected" | "disconnected";
+
+export type MicStatus = "idle" | "recording" | "error";
+
+export type Speaker = "you" | "customer";
+export type ChatMessage = { speaker: Speaker; text: string };
+
+export type FeedbackPayload = {
+  overall_score: number;
+  strengths: string[];
+  weaknesses: string[];
+  objection_handling: number;
+  communication_clarity: number;
+  confidence: number;
+  missed_opportunities: string[];
+  actionable_suggestions: string[];
+};
+
+export type PastSession = {
+  id: number | string;
+  scenario: string;
+  call_duration: number;
+  overall_score: number | string | null;
+  created_at: string;
+};
+
+export type SessionConversationMetrics = {
+  talk_ratio: number;
+  user_word_count: number;
+  agent_word_count: number;
+  user_turn_count: number;
+  agent_turn_count: number;
+  user_questions_asked: number;
+  customer_questions_asked: number;
+  filler_word_count: number;
+  filler_word_rate: number;
+  avg_turn_length: number;
+  longest_monologue: number;
+  interruption_count: number;
+  avg_response_latency_ms: number | null;
+  user_words_per_minute: number;
+  engagement_score: number;
+  objection_detected: boolean;
+  customer_raised_objection: boolean;
+  pricing_discussed: boolean;
+  customer_raised_pricing: boolean;
+  competitor_mentioned: boolean;
+  customer_mentioned_competitor: boolean;
+  closing_attempted: boolean;
+  rapport_building_phrases: number;
+};
+
+export type SessionAudioMetrics = {
+  speaking_duration_ms: number;
+  silence_duration_ms: number;
+  avg_pause_ms: number;
+  speaking_rate_wpm: number;
+  pace_label: string;
+  hesitation_count: number;
+  hesitation_rate: number;
+  avg_stt_confidence: number | null;
+  avg_response_latency_ms: number | null;
+  interruption_count: number;
+  confidence_score: number;
+  vocal_clarity_score: number;
+  energy_score: number;
+  segment_count: number;
+};
+
+export type CustomScenarioItem = {
+  id: string;
+  title: string;
+  assigned_to: string | null;
+  status: string;
+  persona_situation: string | null;
+};
+
+export type StartRecordingOptions = {
+  allowImmediateInterrupt?: boolean;
+  reason?: "manual" | "auto";
+};
+
+// ---- Analytics (app/analytics/page.tsx, app/analytics/trainee/[userId]/page.tsx) ----
+export type AnalyticsSummary = {
+  totalSessions: number;
+  avgOverallScore: number;
+  avgObjectionHandling: number;
+  avgCommunicationClarity: number;
+  avgConfidence: number;
+  bestScore: number;
+  worstScore: number;
+};
+
+export type AnalyticsTrendPoint = {
+  created_at: string;
+  overall_score: number | null;
+};
+
+export type AnalyticsScenario = {
+  scenario: string;
+  avgOverallScore: number;
+  count: number;
+};
+
+export type ConversationMetrics = {
+  avg_talk_ratio: number;
+  avg_user_questions: number;
+  avg_customer_questions: number;
+  avg_filler_word_count: number;
+  avg_filler_word_rate: number;
+  avg_turn_length: number;
+  avg_longest_monologue: number;
+  avg_interruption_count: number;
+  avg_engagement_score: number;
+  avg_response_latency_ms: number | null;
+  avg_words_per_minute: number;
+  avg_rapport_phrases: number;
+  objection_session_pct: number;
+  pricing_session_pct: number;
+  competitor_session_pct: number;
+  closing_session_pct: number;
+  customer_objection_pct: number;
+  total_sessions: number;
+};
+
+export type VoiceMetrics = {
+  avg_speaking_rate_wpm: number;
+  avg_silence_duration_ms: number;
+  avg_pause_ms: number;
+  avg_hesitation_count: number;
+  avg_hesitation_rate: number;
+  avg_stt_confidence: number | null;
+  avg_confidence_score: number;
+  avg_vocal_clarity_score: number;
+  avg_energy_score: number;
+  total_sessions: number;
+};
+
+export type AnalyticsResponse = {
+  summary: AnalyticsSummary;
+  trend: AnalyticsTrendPoint[];
+  byScenario: AnalyticsScenario[];
+  conversationMetrics?: ConversationMetrics | null;
+  voiceMetrics?: VoiceMetrics | null;
+};
+
+export type TraineeAnalytics = AnalyticsResponse & {
+  traineeId: string;
+  traineeEmail: string;
+};
+
+export type TeamMember = {
+  user_id: string;
+  email: string;
+  avgOverallScore: number;
+  avgObjectionHandling: number;
+  avgCommunicationClarity: number;
+  avgConfidence: number;
+  sessionCount: number;
+};
+
+export type UnassignedUser = {
+  user_id: string;
+  email: string;
+};
+
+export type CustomScenario = {
+  id: string;
+  title: string;
+  persona_name: string | null;
+  persona_age: string | null;
+  persona_sex: string | null;
+  persona_tone: string | null;
+  persona_behaviour: string | null;
+  persona_situation: string | null;
+  persona_objections: string | null;
+  persona_goal: string | null;
+  polished_prompt: string | null;
+  assigned_to: string | null;
+  status: string;
+  created_at: string;
+};
+
+export type TraineeItem = {
+  user_id: string;
+  email: string;
+};
+
+/** Trainee detail page session row (note: `id` is a string there). */
+export type SessionRow = {
+  id: string;
+  scenario: string;
+  call_duration: number;
+  overall_score: number | string | null;
+  created_at: string;
+};
+
+// ---- Admin (app/admin/page.tsx, app/admin/complaints/page.tsx) ----
+export type TrainerRow = {
+  user_id: string;
+  email: string;
+  organization_id: string;
+  organization_name: string;
+  role: string;
+};
+
+export type OrgRow = {
+  id: string;
+  name: string;
+  created_at: string;
+};
+
+export type Complaint = {
+  id: string;
+  filed_by: string;
+  filed_by_email: string;
+  filed_by_role: string;
+  against_user_id: string | null;
+  against_user_email: string | null;
+  organization_id: string | null;
+  organizationName: string;
+  subject: string;
+  message: string;
+  status: string;
+  admin_response: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type OrgOption = {
+  id: string;
+  name: string;
+};
+
+export const STATUS_OPTIONS = ["open", "in_progress", "resolved", "closed"];
+
+// ---- Messages (app/messages/page.tsx) ----
+export type Contact = {
+  user_id: string;
+  email: string;
+  role: string;
+  organization_id: string;
+  organizationName: string;
+};
+
+export type Conversation = {
+  id: string;
+  participant_1: string;
+  participant_2: string;
+  organization_id: string;
+  otherUserId: string;
+  otherEmail: string;
+  myEmail: string;
+  lastMessage: string | null;
+  lastMessageAt: string;
+  unreadCount: number;
+  participant_1_email: string;
+  participant_2_email: string;
+};
+
+export type Message = {
+  id: string;
+  conversation_id: string;
+  sender_id: string;
+  content: string;
+  read: boolean;
+  created_at: string;
+  sender_email?: string;
+  sender_role?: string;
+};

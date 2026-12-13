@@ -544,6 +544,7 @@ export default function AnalyticsPage() {
   if (authLoading) {
     return (
       <main
+        data-legacy
         style={{
           minHeight: "100vh",
           padding: "3rem 2rem",
@@ -559,6 +560,7 @@ export default function AnalyticsPage() {
 
   return (
     <main
+      data-legacy
       style={{
         minHeight: "100vh",
         padding: "3rem 2rem",

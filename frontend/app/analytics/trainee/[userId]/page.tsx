@@ -238,6 +238,7 @@ export default function TraineeAnalyticsPage() {
 
   return (
     <main
+      data-legacy
       style={{
         minHeight: "100vh",
         padding: "3rem 2rem",

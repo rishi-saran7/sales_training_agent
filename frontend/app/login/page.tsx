@@ -33,6 +33,7 @@ export default function LoginPage() {
 
   return (
     <main
+      data-legacy
       style={{
         minHeight: "100vh",
         display: "flex",

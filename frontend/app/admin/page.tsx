@@ -393,6 +393,7 @@ export default function AdminPage() {
 
   return (
     <main
+      data-legacy
       style={{
         minHeight: "100vh",
         padding: "3.5rem 1.5rem 4rem",

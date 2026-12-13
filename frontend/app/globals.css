@@ -1,0 +1,187 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/* ── Design tokens ─────────────────────────────────────────────────────────
+   Single source of truth. tailwind.config.ts maps every colour to these vars.
+   Status colours are separate bg + fg tokens: never concatenate hex alpha.   */
+:root {
+  color-scheme: dark;
+
+  --bg: #0a0f1c;
+  --sidebar: #0e1424;
+  --surface: #111827;
+  --surface-2: #131b2e;
+  --inset: #0e1424;
+  --border: #1e2940;
+  --border-strong: #243049;
+  --nav-active: #18233d;
+
+  --text: #e6eaf2;
+  --text-secondary: #a9b4c9;
+  --text-muted: #9aa6bd;
+
+  --primary: #5b8cff;
+  --primary-fg: #0a0f1c; /* text colour on a --primary background */
+  --primary-soft: rgba(91, 140, 255, 0.14);
+
+  --success: #34d399;
+  --success-fg: #6ee7b7;
+  --success-soft: rgba(52, 211, 153, 0.14);
+  --warning: #f5b544;
+  --warning-fg: #f5c978;
+  --warning-soft: rgba(245, 181, 68, 0.14);
+  --danger: #f87171;
+  --danger-fg: #fca5a5;
+  --danger-soft: rgba(248, 113, 113, 0.14);
+  --customer: #a78bfa;
+  --customer-fg: #c4b5fd;
+  --customer-soft: rgba(167, 139, 250, 0.14);
+  --neutral-soft: rgba(154, 166, 189, 0.14);
+
+  /* Tinted 1px borders for alerts and soft buttons. */
+  --success-line: rgba(52, 211, 153, 0.4);
+  --warning-line: rgba(245, 181, 68, 0.4);
+  --danger-line: rgba(248, 113, 113, 0.4);
+
+  --you-bubble: #2b4c9b;
+  --customer-bubble: #1b2236;
+
+  /* Complaint status pairs (open / in progress / resolved / closed). */
+  --status-open-bg: var(--warning-soft);
+  --status-open-fg: var(--warning-fg);
+  --status-progress-bg: var(--primary-soft);
+  --status-progress-fg: #9db9ff;
+  --status-resolved-bg: var(--success-soft);
+  --status-resolved-fg: var(--success-fg);
+  --status-closed-bg: var(--neutral-soft);
+  --status-closed-fg: #b6c0d4;
+
+  /* ── shadcn/ui variables → mapped onto the tokens above ── */
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card: var(--surface);
+  --card-foreground: var(--text);
+  --popover: var(--surface-2);
+  --popover-foreground: var(--text);
+  /* --primary is shared with the design system */
+  --primary-foreground: var(--primary-fg);
+  --secondary: var(--surface-2);
+  --secondary-foreground: var(--text);
+  --muted: var(--surface-2);
+  --muted-foreground: var(--text-muted);
+  --accent: var(--nav-active);
+  --accent-foreground: var(--text);
+  --destructive: var(--danger);
+  --destructive-foreground: var(--primary-fg);
+  /* --border is shared with the design system */
+  --input: var(--border-strong);
+  --ring: var(--primary);
+  --radius: 10px;
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+  * {
+    @apply border-border;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-strong) transparent;
+  }
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border-strong);
+    border-radius: 9999px;
+  }
+  body {
+    margin: 0;
+    background-color: var(--bg);
+    color: var(--text);
+  }
+  :focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}
+
+/*
+ * LEGACY COMPAT (Phase 1 only — delete a page's `data-legacy` attribute when it is migrated,
+ * and delete this whole block once no page uses it).
+ *
+ * Pages that have not been migrated are styled with inline styles and rely on browser defaults
+ * that Tailwind's preflight removes (UA margins, form-control fonts, content-box sizing,
+ * line-height, link colours, inline svg, list styles, table spacing). Each rule below restores the
+ * UA behaviour for descendants of a `<main data-legacy>` root only; inline styles still win.
+ */
+@layer base {
+  [data-legacy] {
+    line-height: normal;
+  }
+  [data-legacy] * {
+    box-sizing: content-box;
+  }
+  /* Form controls: back to their native look (UA font, size, box-sizing, colours, padding). */
+  [data-legacy] :is(button, input, select, textarea, optgroup, option) {
+    all: revert;
+  }
+  [data-legacy] :is(button, input, select, textarea):focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  [data-legacy] ::placeholder {
+    color: revert;
+    opacity: revert;
+  }
+  [data-legacy] :is(h1, h2, h3, h4, h5, h6) {
+    font-size: revert;
+    font-weight: revert;
+  }
+  [data-legacy] :is(h1, h2, h3, h4, h5, h6, p, blockquote, dl, dd, figure, pre, hr, ul, ol, menu) {
+    margin: revert;
+  }
+  [data-legacy] :is(ul, ol, menu) {
+    padding: revert;
+    list-style: revert;
+  }
+  [data-legacy] a {
+    color: revert;
+    text-decoration: revert;
+  }
+  [data-legacy] :is(img, svg, video, canvas, audio, iframe, embed, object) {
+    display: revert;
+    vertical-align: revert;
+  }
+  [data-legacy] table {
+    border-collapse: revert;
+    border-color: revert;
+    text-indent: revert;
+  }
+  /*
+   * Recharts measures tick labels in a hidden span appended to <body>. Before Phase 1 body used the
+   * browser default font and `line-height: normal`, and tick skipping / label offsets depended on
+   * those measurements. Keep them so legacy charts render exactly as before.
+   */
+  #recharts_measurement_span {
+    font-family: initial;
+    line-height: normal;
+  }
+}

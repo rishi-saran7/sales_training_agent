@@ -202,6 +202,7 @@ export default function AdminComplaintsPage() {
 
   return (
     <main
+      data-legacy
       style={{
         minHeight: "100vh",
         padding: "2rem",

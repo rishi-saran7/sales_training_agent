@@ -13,6 +13,7 @@ backend/.env
 
 # Build outputs
 .next/
+*.tsbuildinfo
 out/
 dist/
 build/
@@ -33,3 +34,4 @@ Thumbs.db
 *.swp
 *.swo
 *~
+ui_revamp_artifacts/

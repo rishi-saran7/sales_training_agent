@@ -33,6 +33,7 @@ export default function SignupPage() {
 
   return (
     <main
+      data-legacy
       style={{
         minHeight: "100vh",
         display: "flex",
