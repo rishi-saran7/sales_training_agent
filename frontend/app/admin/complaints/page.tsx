@@ -4,6 +4,8 @@ import { useEffect, useState, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { supabase } from "../../../lib/supabaseClient";
+import { useAuthSession } from "@/hooks/useAuthSession";
+import { useRole } from "@/hooks/useRole";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
@@ -40,7 +42,6 @@ const STATUS_COLORS: Record<string, string> = {
 export default function AdminComplaintsPage() {
   const router = useRouter();
 
-  const [authToken, setAuthToken] = useState("");
   const [loading, setLoading] = useState(true);
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
@@ -55,62 +56,16 @@ export default function AdminComplaintsPage() {
   const [responseStatus, setResponseStatus] = useState("");
   const [saving, setSaving] = useState(false);
 
-  // Auth
+  // Auth + admin check (same redirects as before: no session -> /login, not admin -> /).
+  const { authToken } = useAuthSession();
+  const { role, loading: roleLoading } = useRole(authToken);
+
   useEffect(() => {
-    let active = true;
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      const session = data.session;
-      if (!session) {
-        router.push("/login");
-        return;
-      }
-      setAuthToken(session.access_token);
-    });
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
-        setAuthToken("");
-        router.push("/login");
-        return;
-      }
-      setAuthToken(session.access_token);
-    });
-
-    return () => {
-      active = false;
-      authListener?.subscription.unsubscribe();
-    };
-  }, [router]);
-
-  // Verify admin
-  useEffect(() => {
-    if (!authToken) return;
-    let active = true;
-
-    async function checkAdmin() {
-      try {
-        const res = await fetch(`${API_BASE}/api/admin/me`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-        if (!res.ok) {
-          router.push("/");
-          return;
-        }
-        const data = await res.json();
-        if (!data.isAdmin) {
-          router.push("/");
-        }
-      } catch {
-        router.push("/");
-      }
+    if (roleLoading) return;
+    if (role !== "admin") {
+      router.push("/");
     }
-
-    checkAdmin();
-    return () => {
-      active = false;
-    };
-  }, [authToken, router]);
+  }, [roleLoading, role, router]);
 
   // Load orgs
   useEffect(() => {

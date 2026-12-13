@@ -1,0 +1,367 @@
+"use client"
+
+import { useCallback, useEffect, useState } from "react"
+import type { ReactNode } from "react"
+import Link from "next/link"
+import { usePathname, useRouter } from "next/navigation"
+import {
+  ClipboardList,
+  LayoutDashboard,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Mic,
+  Flag,
+  BarChart3,
+  Users,
+  TriangleAlert,
+} from "lucide-react"
+import type { LucideIcon } from "lucide-react"
+
+import { Logo } from "@/components/brand/Logo"
+import { ComplaintDialog } from "@/components/complaints/ComplaintDialog"
+import { RoleBadge } from "@/components/data/RoleBadge"
+import { Avatar, AvatarFallback } from "@/components/ui/avatar"
+import { Badge } from "@/components/ui/badge"
+import { Button } from "@/components/ui/button"
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
+import { Skeleton } from "@/components/ui/skeleton"
+import { useMediaQuery } from "@/hooks/useMediaQuery"
+import type { Role } from "@/hooks/useRole"
+import { supabase } from "@/lib/supabaseClient"
+import { cn } from "@/lib/utils"
+
+interface NavItem {
+  label: string
+  /** Path without hash. */
+  path: string
+  /** Optional hash (e.g. "#scenarios") that must be present for the item to be active. */
+  hash?: string
+  /** Item is inactive while this hash is present (the sibling item owns it). */
+  notHash?: string
+  match: "exact" | "prefix"
+  icon: LucideIcon
+  isMessages?: boolean
+}
+
+const MESSAGES: NavItem = {
+  label: "Messages",
+  path: "/messages",
+  match: "prefix",
+  icon: MessageSquare,
+  isMessages: true,
+}
+
+const NAV: Record<Exclude<Role, "unknown">, NavItem[]> = {
+  trainee: [
+    { label: "Practice", path: "/", match: "exact", icon: Mic },
+    { label: "Analytics", path: "/analytics", match: "prefix", icon: BarChart3 },
+    MESSAGES,
+  ],
+  trainer: [
+    { label: "Team", path: "/analytics", match: "prefix", notHash: "#scenarios", icon: Users },
+    {
+      label: "Scenarios",
+      path: "/analytics",
+      hash: "#scenarios",
+      match: "prefix",
+      icon: ClipboardList,
+    },
+    MESSAGES,
+  ],
+  admin: [
+    { label: "Console", path: "/admin", match: "exact", icon: LayoutDashboard },
+    { label: "Complaints", path: "/admin/complaints", match: "prefix", icon: Flag },
+    MESSAGES,
+  ],
+}
+
+function hrefOf(item: NavItem): string {
+  return item.hash ? `${item.path}${item.hash}` : item.path
+}
+
+function isActive(item: NavItem, pathname: string, hash: string): boolean {
+  const pathMatches =
+    item.match === "exact"
+      ? pathname === item.path
+      : pathname === item.path || pathname.startsWith(`${item.path}/`)
+  if (!pathMatches) return false
+  if (item.hash) return hash === item.hash
+  if (item.notHash && hash === item.notHash) return false
+  return true
+}
+
+export interface AppShellProps {
+  children: ReactNode
+  /** From `useRole`. While `"unknown"` the sidebar shows a skeleton, never a guessed menu. */
+  role: Role
+  email: string
+  organizationName?: string
+  /** Shown on the user card for trainees. */
+  trainerEmail?: string
+  authToken: string
+  /** Optional unread count badge on "Messages". */
+  unreadMessages?: number
+}
+
+interface SidebarContentProps extends Omit<AppShellProps, "children"> {
+  pathname: string
+  hash: string
+  /** Fired when a nav link is chosen (closes the drawer, tracks hash-only navigation). */
+  onNavigate: (item: NavItem) => void
+  onReport: () => void
+}
+
+function NavSkeleton() {
+  return (
+    <div className="space-y-2" role="status" aria-label="Loading navigation">
+      {[0, 1, 2].map((i) => (
+        <Skeleton key={i} className="h-11 w-full" />
+      ))}
+    </div>
+  )
+}
+
+function SidebarContent({
+  role,
+  email,
+  organizationName,
+  trainerEmail,
+  unreadMessages,
+  pathname,
+  hash,
+  onNavigate,
+  onReport,
+}: SidebarContentProps) {
+  const router = useRouter()
+  const [loggingOut, setLoggingOut] = useState(false)
+  const items = role === "unknown" ? null : NAV[role]
+  const canReport = role === "trainee" || role === "trainer"
+
+  async function handleLogout() {
+    if (loggingOut) return
+    setLoggingOut(true)
+    try {
+      await supabase.auth.signOut()
+      router.push("/login")
+    } finally {
+      setLoggingOut(false)
+    }
+  }
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="px-5 pb-4 pt-5">
+        <Logo />
+      </div>
+
+      <nav aria-label="Main" className="flex-1 overflow-y-auto px-3 py-2">
+        {items === null ? (
+          <NavSkeleton />
+        ) : (
+          <ul className="space-y-1">
+            {items.map((item) => {
+              const active = isActive(item, pathname, hash)
+              const Icon = item.icon
+              const unread = item.isMessages ? unreadMessages ?? 0 : 0
+              return (
+                <li key={item.label}>
+                  <Link
+                    href={hrefOf(item)}
+                    onClick={() => onNavigate(item)}
+                    aria-current={active ? "page" : undefined}
+                    className={cn(
+                      "flex min-h-11 items-center gap-3 rounded-lg px-3 text-base font-medium transition-colors",
+                      active
+                        ? "bg-nav-active text-foreground"
+                        : "text-text-secondary hover:bg-surface-2 hover:text-foreground"
+                    )}
+                  >
+                    <Icon
+                      className={cn("h-[18px] w-[18px] shrink-0", active && "text-primary")}
+                      aria-hidden="true"
+                    />
+                    <span className="flex-1 truncate">{item.label}</span>
+                    {unread > 0 ? (
+                      <Badge variant="default" className="px-2">
+                        <span aria-hidden="true">{unread > 99 ? "99+" : unread}</span>
+                        <span className="sr-only">{unread} unread</span>
+                      </Badge>
+                    ) : null}
+                  </Link>
+                </li>
+              )
+            })}
+          </ul>
+        )}
+      </nav>
+
+      <div className="space-y-3 border-t border-border px-3 py-4">
+        {canReport ? (
+          <Button variant="ghost" className="w-full justify-start gap-3" onClick={onReport}>
+            <TriangleAlert aria-hidden="true" />
+            Report an issue
+          </Button>
+        ) : null}
+
+        <div className="flex items-start gap-3 rounded-xl border border-border bg-surface px-3 py-3">
+          <Avatar className="h-9 w-9 shrink-0">
+            <AvatarFallback className="bg-primary-soft font-semibold uppercase text-primary">
+              {(email.trim().charAt(0) || "?").toUpperCase()}
+            </AvatarFallback>
+          </Avatar>
+          <div className="min-w-0 flex-1 space-y-1">
+            <p className="truncate text-base font-medium text-foreground" title={email}>
+              {email || "Signed in"}
+            </p>
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {role === "unknown" ? (
+                <Skeleton className="h-5 w-16" />
+              ) : (
+                <RoleBadge role={role} />
+              )}
+              {organizationName ? (
+                <span className="truncate text-sm text-text-secondary" title={organizationName}>
+                  {organizationName}
+                </span>
+              ) : null}
+            </div>
+            {role === "trainee" && trainerEmail ? (
+              <p className="truncate text-sm text-text-muted" title={trainerEmail}>
+                Trainer: {trainerEmail}
+              </p>
+            ) : null}
+          </div>
+        </div>
+
+        <Button
+          variant="outline"
+          className="w-full justify-start gap-3"
+          onClick={handleLogout}
+          disabled={loggingOut}
+        >
+          <LogOut aria-hidden="true" />
+          Log out
+        </Button>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Responsive application frame: fixed sidebar from 1024px, top bar + slide-in drawer below.
+ *
+ * `children` always render in the same place in the tree. Only the sidebar chrome changes with
+ * the viewport (pure CSS plus a separate drawer), so resizing never unmounts page state
+ * (e.g. a live call, see 07 R5). Never move `children` inside the Sheet.
+ */
+export function AppShell({
+  children,
+  role,
+  email,
+  organizationName,
+  trainerEmail,
+  authToken,
+  unreadMessages,
+}: AppShellProps) {
+  const pathname = usePathname()
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [reportOpen, setReportOpen] = useState(false)
+  const [hash, setHash] = useState("")
+  const isDesktop = useMediaQuery("(min-width: 1024px)")
+
+  // Track the URL hash (Next's <Link> hash navigation does not fire `hashchange`).
+  useEffect(() => {
+    const read = () => setHash(window.location.hash)
+    read()
+    window.addEventListener("hashchange", read)
+    window.addEventListener("popstate", read)
+    return () => {
+      window.removeEventListener("hashchange", read)
+      window.removeEventListener("popstate", read)
+    }
+  }, [pathname])
+
+  // Close the drawer on route change and when the viewport grows into the desktop layout.
+  useEffect(() => {
+    setDrawerOpen(false)
+  }, [pathname])
+  useEffect(() => {
+    if (isDesktop) setDrawerOpen(false)
+  }, [isDesktop])
+
+  const handleNavigate = useCallback((item: NavItem) => {
+    setHash(item.hash ?? "")
+    setDrawerOpen(false)
+  }, [])
+
+  const sidebarProps = {
+    role,
+    email,
+    organizationName,
+    trainerEmail,
+    authToken,
+    unreadMessages,
+    pathname,
+    hash,
+    onNavigate: handleNavigate,
+  }
+
+  return (
+    <div className="min-h-dvh bg-background text-foreground lg:flex">
+      <a
+        href="#main-content"
+        className="sr-only z-[60] rounded-md bg-primary px-4 py-2 text-base font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        Skip to content
+      </a>
+
+      <aside className="hidden w-64 shrink-0 border-r border-border bg-sidebar lg:sticky lg:top-0 lg:block lg:h-dvh">
+        <SidebarContent {...sidebarProps} onReport={() => setReportOpen(true)} />
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-border bg-sidebar px-4 lg:hidden">
+          <Button
+            variant="ghost"
+            size="icon"
+            aria-label="Open navigation menu"
+            aria-expanded={drawerOpen}
+            onClick={() => setDrawerOpen(true)}
+          >
+            <Menu aria-hidden="true" />
+          </Button>
+          <Logo />
+        </header>
+
+        <main id="main-content" className="min-w-0 flex-1 px-4 py-4 lg:px-8 lg:py-7">
+          {children}
+        </main>
+      </div>
+
+      {/* Navigation drawer only. Page content is never rendered in here. */}
+      <Sheet open={drawerOpen && !isDesktop} onOpenChange={setDrawerOpen}>
+        <SheetContent side="left" className="w-72 max-w-[85vw] bg-sidebar p-0">
+          <SheetTitle className="sr-only">Navigation menu</SheetTitle>
+          <SheetDescription className="sr-only">
+            Main navigation, account and log out.
+          </SheetDescription>
+          <SidebarContent
+            {...sidebarProps}
+            onReport={() => {
+              setDrawerOpen(false)
+              setReportOpen(true)
+            }}
+          />
+        </SheetContent>
+      </Sheet>
+
+      <ComplaintDialog
+        open={reportOpen}
+        onOpenChange={setReportOpen}
+        authToken={authToken}
+        allowAgainstTrainee={role === "trainer"}
+      />
+    </div>
+  )
+}
