@@ -102,6 +102,8 @@ export interface AppShellProps {
   authToken: string
   /** Optional unread count badge on "Messages". */
   unreadMessages?: number
+  /** Remove the page padding so the page can fill the frame (e.g. master-detail layouts). */
+  bleed?: boolean
 }
 
 interface SidebarContentProps extends Omit<AppShellProps, "children"> {
@@ -263,6 +265,7 @@ export function AppShell({
   trainerEmail,
   authToken,
   unreadMessages,
+  bleed = false,
 }: AppShellProps) {
   const pathname = usePathname()
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -334,7 +337,10 @@ export function AppShell({
           <Logo />
         </header>
 
-        <main id="main-content" className="min-w-0 flex-1 px-4 py-4 lg:px-8 lg:py-7">
+        <main
+          id="main-content"
+          className={cn("min-w-0 flex-1", !bleed && "px-4 py-4 lg:px-8 lg:py-7")}
+        >
           {children}
         </main>
       </div>

@@ -15,6 +15,7 @@ import {
 } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
+import { NativeSelect } from "@/components/ui/native-select"
 import { Textarea } from "@/components/ui/textarea"
 import { useToast } from "@/hooks/use-toast"
 import { authFetch } from "@/lib/api"
@@ -132,12 +133,10 @@ export function ComplaintDialog({
           {allowAgainstTrainee && traineeOptions.length > 0 ? (
             <div className="grid gap-2">
               <Label htmlFor="complaint-against">Trainee (optional)</Label>
-              {/* Native select: reliable on mobile and keeps the value in the form. */}
-              <select
+              <NativeSelect
                 id="complaint-against"
                 value={against}
                 onChange={(e) => setAgainst(e.target.value)}
-                className="min-h-11 w-full rounded-md border border-input bg-inset px-3 py-2 text-lg text-foreground md:min-h-10 md:text-base"
               >
                 <option value="">Select trainee (optional)</option>
                 {traineeOptions.map((t) => (
@@ -145,7 +144,7 @@ export function ComplaintDialog({
                     {t.email}
                   </option>
                 ))}
-              </select>
+              </NativeSelect>
             </div>
           ) : null}
 

@@ -1,9 +1,12 @@
+import type { ReactNode } from "react"
+
 import { cn } from "@/lib/utils"
 
 interface ChatBubbleProps {
   /** "you" = the trainee (right), "them" = the AI customer (left). */
   side: "you" | "them"
-  label: string
+  /** Name line above the bubble (text or e.g. a badge + email). Omit to hide it. */
+  label?: ReactNode
   text: string
   /** `partial` = live transcript still being spoken (dashed, italic). */
   variant?: "final" | "partial"
@@ -31,14 +34,16 @@ export function ChatBubble({
         className
       )}
     >
-      <p
-        className={cn(
-          "px-1 text-sm font-semibold",
-          isYou ? "text-text-secondary" : "text-customer-fg"
-        )}
-      >
-        {label}
-      </p>
+      {label ? (
+        <div
+          className={cn(
+            "flex max-w-full items-center gap-2 px-1 text-sm font-semibold",
+            isYou ? "text-text-secondary" : "text-customer-fg"
+          )}
+        >
+          {label}
+        </div>
+      ) : null}
       <div
         className={cn(
           "max-w-[88%] rounded-2xl px-4 py-3 text-lg text-foreground sm:max-w-[80%] md:text-base",
@@ -50,7 +55,7 @@ export function ChatBubble({
           isPartial && (isYou ? "border-primary bg-primary-soft" : "border-customer")
         )}
       >
-        <p>{text}</p>
+        <p className="whitespace-pre-wrap">{text}</p>
       </div>
       {meta ? <p className="px-1 text-sm text-text-muted">{meta}</p> : null}
     </div>
