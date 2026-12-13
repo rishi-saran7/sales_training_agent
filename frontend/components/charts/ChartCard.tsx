@@ -51,7 +51,7 @@ export function ChartCard({
         {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
       </CardHeader>
       <CardContent>
-        <div className={cn("w-full min-w-0", HEIGHT_CLASS[height])}>
+        <div className={cn("w-full min-w-0 overflow-x-clip", HEIGHT_CLASS[height])}>
           {empty ? (
             <div className="flex h-full items-center justify-center rounded-xl border border-dashed border-border-strong px-4 text-center text-base text-text-secondary">
               {emptyMessage}

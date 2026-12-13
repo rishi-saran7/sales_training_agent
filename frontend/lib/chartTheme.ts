@@ -28,9 +28,13 @@ export const chartFont = {
   tickCompact: 11,
 } as const;
 
+/** Explicit so Recharts' text measurement and the rendered SVG text always use the same face. */
+export const chartFontFamily = "var(--font-inter), Inter, system-ui, -apple-system, sans-serif";
+
 export const axisTickStyle = (compact: boolean) => ({
   fill: chartColors.axis,
   fontSize: compact ? chartFont.tickCompact : chartFont.tick,
+  fontFamily: chartFontFamily,
 });
 
 const tooltipContentStyle: CSSProperties = {

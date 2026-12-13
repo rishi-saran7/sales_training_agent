@@ -24,6 +24,7 @@ const buttonVariants = cva(
           "bg-destructive text-destructive-foreground hover:brightness-110 active:brightness-95",
         "danger-soft":
           "border border-danger-line bg-danger-soft text-danger-fg hover:border-danger",
+        accent: "bg-customer text-primary-foreground hover:brightness-110 active:brightness-95",
         success: "bg-success text-primary-fg hover:brightness-110 active:brightness-95",
         link: "min-h-0 px-0 text-primary underline-offset-4 hover:underline",
       },

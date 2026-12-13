@@ -153,6 +153,10 @@ export type TraineeAnalytics = AnalyticsResponse & {
   traineeEmail: string;
 };
 
+/** Shaped chart rows (what the analytics pages' useMemo blocks produce). */
+export type TrendChartPoint = { date: string; overall_score: number };
+export type ScenarioChartPoint = { scenario: string; avgOverallScore: number; count: number };
+
 export type TeamMember = {
   user_id: string;
   email: string;
@@ -183,6 +187,20 @@ export type CustomScenario = {
   assigned_to: string | null;
   status: string;
   created_at: string;
+};
+
+/** Scenario builder form. Key order is part of the `POST /api/scenarios/polish` body, keep it. */
+export type ScenarioForm = {
+  title: string;
+  persona_name: string;
+  persona_age: string;
+  persona_sex: string;
+  persona_tone: string;
+  persona_behaviour: string;
+  persona_situation: string;
+  persona_objections: string;
+  persona_goal: string;
+  assigned_to: string;
 };
 
 export type TraineeItem = {

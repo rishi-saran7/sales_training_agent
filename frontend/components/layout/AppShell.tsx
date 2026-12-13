@@ -28,6 +28,7 @@ import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/
 import { Skeleton } from "@/components/ui/skeleton"
 import { useMediaQuery } from "@/hooks/useMediaQuery"
 import type { Role } from "@/hooks/useRole"
+import type { TraineeItem } from "@/lib/types"
 import { supabase } from "@/lib/supabaseClient"
 import { cn } from "@/lib/utils"
 
@@ -102,6 +103,8 @@ export interface AppShellProps {
   authToken: string
   /** Optional unread count badge on "Messages". */
   unreadMessages?: number
+  /** Trainees already loaded by the page; skips the "Report an issue" dialog's own fetch. */
+  trainees?: TraineeItem[]
   /** Remove the page padding so the page can fill the frame (e.g. master-detail layouts). */
   bleed?: boolean
 }
@@ -265,6 +268,7 @@ export function AppShell({
   trainerEmail,
   authToken,
   unreadMessages,
+  trainees,
   bleed = false,
 }: AppShellProps) {
   const pathname = usePathname()
@@ -367,6 +371,7 @@ export function AppShell({
         onOpenChange={setReportOpen}
         authToken={authToken}
         allowAgainstTrainee={role === "trainer"}
+        trainees={trainees}
       />
     </div>
   )

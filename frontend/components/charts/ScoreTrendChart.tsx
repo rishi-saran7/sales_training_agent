@@ -1,6 +1,5 @@
 "use client"
 
-import { useMemo } from "react"
 import {
   CartesianGrid,
   Line,
@@ -20,10 +19,11 @@ import {
   gridProps,
   tooltipProps,
 } from "@/lib/chartTheme"
-import type { AnalyticsTrendPoint } from "@/lib/types"
+import type { TrendChartPoint } from "@/lib/types"
 
 interface ScoreTrendChartProps {
-  data: AnalyticsTrendPoint[]
+  /** Already shaped by the page's useMemo (`{ date, overall_score }`). */
+  data: TrendChartPoint[]
   title?: string
   description?: string
   height?: ChartHeight
@@ -39,17 +39,7 @@ export function ScoreTrendChart({
 }: ScoreTrendChartProps) {
   const compact = useMediaQuery("(max-width: 639px)")
 
-  // Same shaping the analytics page does: only numeric scores, dates as locale strings.
-  const points = useMemo(
-    () =>
-      data
-        .filter((point) => typeof point.overall_score === "number")
-        .map((point) => ({
-          date: new Date(point.created_at).toLocaleDateString(),
-          overall_score: Number(point.overall_score),
-        })),
-    [data]
-  )
+  const points = data
 
   const tick = axisTickStyle(compact)
 
@@ -77,10 +67,18 @@ export function ScoreTrendChart({
           />
           <YAxis
             domain={[0, 10]}
+            ticks={[0, 2, 4, 6, 8, 10]}
             tick={tick}
             tickLine={false}
             axisLine={axisLineProps}
-            width={compact ? 28 : 36}
+            width={compact ? 44 : 52}
+            label={{
+              value: "Score /10",
+              angle: -90,
+              position: "insideLeft",
+              offset: 8,
+              style: { ...tick, textAnchor: "middle" },
+            }}
           />
           <Tooltip {...tooltipProps} />
           <Line

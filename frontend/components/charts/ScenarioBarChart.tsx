@@ -22,10 +22,11 @@ import {
   tooltipProps,
   truncateLabel,
 } from "@/lib/chartTheme"
-import type { AnalyticsScenario } from "@/lib/types"
+import type { ScenarioChartPoint } from "@/lib/types"
 
 interface ScenarioBarChartProps {
-  data: AnalyticsScenario[]
+  /** Already shaped by the page's useMemo (`{ scenario, avgOverallScore, count }`). */
+  data: ScenarioChartPoint[]
   title?: string
   description?: string
   height?: ChartHeight
@@ -42,15 +43,7 @@ export function ScenarioBarChart({
 }: ScenarioBarChartProps) {
   const compact = useMediaQuery("(max-width: 639px)")
 
-  const rows = useMemo(
-    () =>
-      data.map((entry) => ({
-        scenario: entry.scenario,
-        avgOverallScore: Number(entry.avgOverallScore.toFixed(2)),
-        count: entry.count,
-      })),
-    [data]
-  )
+  const rows = data
 
   const charWidth = compact ? 5.5 : 6.2
   const yWidth = useMemo(
@@ -61,7 +54,7 @@ export function ScenarioBarChart({
       ),
     [rows, charWidth, compact]
   )
-  const maxChars = Math.max(4, Math.floor((yWidth - 24) / (charWidth + 0.6)))
+  const maxChars = Math.max(4, Math.floor((yWidth - 44) / (charWidth + 0.8)))
   const tick = axisTickStyle(compact)
 
   return (
@@ -80,6 +73,7 @@ export function ScenarioBarChart({
           <XAxis
             type="number"
             domain={[0, 10]}
+            ticks={[0, 2, 4, 6, 8, 10]}
             tick={tick}
             tickLine={false}
             axisLine={axisLineProps}

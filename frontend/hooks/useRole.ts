@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 
 import { authFetch } from "@/lib/api";
 
@@ -12,6 +12,8 @@ export interface RoleState {
   organizationName: string;
   /** True until the first lookup settles. Token refreshes re-check silently (no flicker). */
   loading: boolean;
+  /** Re-run the lookup (e.g. from a Retry button after it failed). */
+  refetch: () => void;
 }
 
 /**
@@ -24,11 +26,12 @@ export interface RoleState {
  * - network error / non-OK org/me         -> stays "unknown" with `loading: false`
  */
 export function useRole(authToken: string): RoleState {
-  const [state, setState] = useState<RoleState>({
+  const [state, setState] = useState<Omit<RoleState, "refetch">>({
     role: "unknown",
     organizationName: "",
     loading: true,
   });
+  const [reloadKey, setReloadKey] = useState(0);
 
   useEffect(() => {
     if (!authToken) return;
@@ -66,7 +69,12 @@ export function useRole(authToken: string): RoleState {
     return () => {
       active = false;
     };
-  }, [authToken]);
+  }, [authToken, reloadKey]);
 
-  return state;
+  const refetch = useCallback(() => {
+    setState((prev) => ({ ...prev, loading: true }));
+    setReloadKey((key) => key + 1);
+  }, []);
+
+  return { ...state, refetch };
 }

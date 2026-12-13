@@ -16,6 +16,7 @@ import { useMediaQuery } from "@/hooks/useMediaQuery"
 import {
   axisLineProps,
   axisTickStyle,
+  categoryAxisWidth,
   chartColors,
   gridProps,
   tooltipProps,
@@ -27,11 +28,15 @@ interface TeamBarChartProps {
   members: TeamMember[]
   title?: string
   description?: string
+  /** Fixed height class; defaults to a height that grows with the number of trainees. */
   height?: ChartHeight
   className?: string
 }
 
-/** Vertical bars: average overall score per trainee. Emails truncate (and rotate on small screens). */
+/**
+ * Horizontal bars: average overall score per trainee. Long emails truncate on the axis; the tooltip
+ * (hover or tap) shows the full address.
+ */
 export function TeamBarChart({
   members,
   title = "Team average score",
@@ -50,6 +55,16 @@ export function TeamBarChart({
     [members]
   )
 
+  const charWidth = compact ? 5.5 : 6.2
+  const yWidth = useMemo(
+    () =>
+      categoryAxisWidth(
+        rows.map((r) => r.name),
+        { charWidth, min: 64, max: compact ? 112 : 200 }
+      ),
+    [rows, charWidth, compact]
+  )
+  const maxChars = Math.max(4, Math.floor((yWidth - 44) / (charWidth + 0.8)))
   const tick = axisTickStyle(compact)
 
   return (
@@ -63,33 +78,33 @@ export function TeamBarChart({
       ariaLabel={`Bar chart of average overall score (0 to 10) for ${rows.length} trainees.`}
     >
       <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={rows} margin={{ top: 8, right: 8, left: 0, bottom: 0 }}>
-          <CartesianGrid {...gridProps} vertical={false} />
+        <BarChart data={rows} layout="vertical" margin={{ top: 4, right: 16, left: 0, bottom: 0 }}>
+          <CartesianGrid {...gridProps} horizontal={false} />
           <XAxis
-            dataKey="name"
-            interval={0}
-            height={compact ? 56 : 32}
-            angle={compact ? -40 : 0}
-            textAnchor={compact ? "end" : "middle"}
+            type="number"
+            domain={[0, 10]}
+            ticks={[0, 2, 4, 6, 8, 10]}
             tick={tick}
             tickLine={false}
             axisLine={axisLineProps}
-            tickFormatter={(value: string) => truncateLabel(value, compact ? 10 : 16)}
           />
           <YAxis
-            domain={[0, 10]}
+            type="category"
+            dataKey="name"
+            width={yWidth}
+            interval={0}
             tick={tick}
             tickLine={false}
             axisLine={axisLineProps}
-            width={compact ? 28 : 36}
+            tickFormatter={(value: string) => truncateLabel(value, maxChars)}
           />
           <Tooltip {...tooltipProps} />
           <Bar
             dataKey="avgOverallScore"
             name="Avg score"
             fill={chartColors.primary}
-            radius={[6, 6, 0, 0]}
-            maxBarSize={48}
+            radius={[0, 6, 6, 0]}
+            maxBarSize={28}
           />
         </BarChart>
       </ResponsiveContainer>

@@ -175,13 +175,4 @@
     border-color: revert;
     text-indent: revert;
   }
-  /*
-   * Recharts measures tick labels in a hidden span appended to <body>. Before Phase 1 body used the
-   * browser default font and `line-height: normal`, and tick skipping / label offsets depended on
-   * those measurements. Keep them so legacy charts render exactly as before.
-   */
-  #recharts_measurement_span {
-    font-family: initial;
-    line-height: normal;
-  }
 }
