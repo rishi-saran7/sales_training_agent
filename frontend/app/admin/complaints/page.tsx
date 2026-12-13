@@ -1,48 +1,56 @@
 "use client";
 
 import { useEffect, useState, useCallback } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { supabase } from "../../../lib/supabaseClient";
+import { ChevronDown, Loader2, MessageSquare, RefreshCw, Reply } from "lucide-react";
+import { RoleBadge } from "@/components/data/RoleBadge";
+import { StatusBadge } from "@/components/data/StatusBadge";
+import { EmptyState } from "@/components/feedback/EmptyState";
+import { ErrorState } from "@/components/feedback/ErrorState";
+import { CardSkeleton } from "@/components/feedback/Skeletons";
+import { AppShell } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuLabel,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Textarea } from "@/components/ui/textarea";
+import { useToast } from "@/hooks/use-toast";
 import { useAuthSession } from "@/hooks/useAuthSession";
 import { useRole } from "@/hooks/useRole";
+import { useRouter } from "next/navigation";
+import { formatStatus } from "@/lib/format";
+import { STATUS_OPTIONS } from "@/lib/types";
+import type { Complaint, OrgOption } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
-type Complaint = {
-  id: string;
-  filed_by: string;
-  filed_by_email: string;
-  filed_by_role: string;
-  against_user_id: string | null;
-  against_user_email: string | null;
-  organization_id: string | null;
-  organizationName: string;
-  subject: string;
-  message: string;
-  status: string;
-  admin_response: string | null;
-  created_at: string;
-  updated_at: string;
+const STATUS_TONE: Record<string, string> = {
+  open: "text-status-open-fg",
+  in_progress: "text-status-progress-fg",
+  resolved: "text-status-resolved-fg",
+  closed: "text-status-closed-fg",
 };
 
-type OrgOption = {
-  id: string;
-  name: string;
-};
-
-const STATUS_OPTIONS = ["open", "in_progress", "resolved", "closed"];
-const STATUS_COLORS: Record<string, string> = {
-  open: "#f59e0b",
-  in_progress: "#3b82f6",
-  resolved: "#22c55e",
-  closed: "#6b7280",
-};
+function formatTimestamp(iso: string): string {
+  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+}
 
 export default function AdminComplaintsPage() {
   const router = useRouter();
+  const { toast } = useToast();
 
   const [loading, setLoading] = useState(true);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [loadError, setLoadError] = useState("");
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [orgs, setOrgs] = useState<OrgOption[]>([]);
 
@@ -55,10 +63,12 @@ export default function AdminComplaintsPage() {
   const [responseText, setResponseText] = useState("");
   const [responseStatus, setResponseStatus] = useState("");
   const [saving, setSaving] = useState(false);
+  // Complaint id whose status is being changed from the menu.
+  const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
 
   // Auth + admin check (same redirects as before: no session -> /login, not admin -> /).
-  const { authToken } = useAuthSession();
-  const { role, loading: roleLoading } = useRole(authToken);
+  const { authToken, authEmail } = useAuthSession();
+  const { role, organizationName, loading: roleLoading } = useRole(authToken);
 
   useEffect(() => {
     if (roleLoading) return;
@@ -90,6 +100,7 @@ export default function AdminComplaintsPage() {
   const loadComplaints = useCallback(async () => {
     if (!authToken) return;
     setLoading(true);
+    setLoadError("");
     try {
       const params = new URLSearchParams();
       if (filterOrg) params.set("organization_id", filterOrg);
@@ -101,9 +112,12 @@ export default function AdminComplaintsPage() {
       if (res.ok) {
         const data = await res.json();
         setComplaints(data.complaints || []);
+        setHasLoaded(true);
+      } else {
+        setLoadError("Failed to load complaints.");
       }
     } catch {
-      // ignore
+      setLoadError("Cannot reach the server. Check that the backend is running and try again.");
     } finally {
       setLoading(false);
     }
@@ -133,18 +147,38 @@ export default function AdminComplaintsPage() {
         setRespondingId(null);
         setResponseText("");
         setResponseStatus("");
+        toast({ variant: "success", title: "Response saved" });
         loadComplaints();
+      } else {
+        toast({ variant: "destructive", title: "Could not save the response", description: "Please try again." });
       }
     } catch {
-      // ignore
+      toast({ variant: "destructive", title: "Could not save the response", description: "Please try again." });
     } finally {
       setSaving(false);
     }
   }
 
-  async function handleLogout() {
-    await supabase.auth.signOut();
-    router.push("/login");
+  async function handleChangeStatus(complaintId: string, status: string) {
+    if (statusBusyId) return;
+    setStatusBusyId(complaintId);
+    try {
+      const res = await fetch(`${API_BASE}/api/admin/complaints/${complaintId}`, {
+        method: "PATCH",
+        headers: {
+          Authorization: `Bearer ${authToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ status }),
+      });
+      if (!res.ok) throw new Error(`Status change failed (${res.status})`);
+      toast({ variant: "success", title: `Marked ${formatStatus(status).toLowerCase()}` });
+      loadComplaints();
+    } catch {
+      toast({ variant: "destructive", title: "Could not change the status", description: "Please try again." });
+    } finally {
+      setStatusBusyId(null);
+    }
   }
 
   // Group complaints by org
@@ -155,412 +189,256 @@ export default function AdminComplaintsPage() {
     return acc;
   }, {} as Record<string, Complaint[]>);
 
+  const showSkeleton = loading && !hasLoaded;
+
   return (
-    <main
-      data-legacy
-      style={{
-        minHeight: "100vh",
-        padding: "2rem",
-        background: "linear-gradient(135deg, #0b1220, #12203a)",
-        color: "#e2e8f0",
-        fontFamily: "'IBM Plex Sans', system-ui, -apple-system, sans-serif",
-      }}
-    >
-      <div style={{ maxWidth: "1200px", margin: "0 auto", display: "flex", flexDirection: "column", gap: "1.5rem" }}>
-        {/* Header */}
-        <header style={{ display: "flex", alignItems: "center", gap: "1rem", flexWrap: "wrap" }}>
-          <Link
-            href="/admin"
-            style={{
-              padding: "0.4rem 0.75rem",
-              borderRadius: "999px",
-              border: "1px solid rgba(255,255,255,0.2)",
-              background: "rgba(148,163,184,0.15)",
-              color: "#e2e8f0",
-              textDecoration: "none",
-              fontSize: "0.82rem",
-              fontWeight: 600,
-            }}
-          >
-            Back to Admin
-          </Link>
-          <h1 style={{ margin: 0, fontSize: "1.8rem", fontWeight: 700, flex: 1 }}>Complaints</h1>
-          <button
-            onClick={handleLogout}
-            style={{
-              padding: "0.4rem 0.75rem",
-              borderRadius: "999px",
-              border: "1px solid rgba(255,255,255,0.2)",
-              background: "rgba(239, 68, 68, 0.2)",
-              color: "#e8eef5",
-              cursor: "pointer",
-              fontSize: "0.82rem",
-              fontWeight: 600,
-            }}
-          >
-            Log Out
-          </button>
-        </header>
+    <AppShell role={role} email={authEmail} organizationName={organizationName} authToken={authToken}>
+      <div className="mx-auto flex w-full max-w-6xl flex-col gap-5">
+        <PageHeader
+          eyebrow="Admin console"
+          title="Complaints"
+          description="Review issues filed by trainers and trainees, respond, and change their status."
+        />
 
         {/* Filters */}
-        <div
-          style={{
-            display: "flex",
-            gap: "1rem",
-            flexWrap: "wrap",
-            padding: "1rem",
-            borderRadius: "14px",
-            background: "rgba(15, 23, 42, 0.7)",
-            border: "1px solid rgba(148,163,184,0.15)",
-          }}
-        >
-          <div>
-            <label style={{ fontSize: "0.78rem", opacity: 0.7, display: "block", marginBottom: "0.3rem" }}>
-              Organization
-            </label>
-            <select
-              value={filterOrg}
-              onChange={(e) => setFilterOrg(e.target.value)}
-              style={{
-                padding: "0.4rem 0.6rem",
-                borderRadius: "8px",
-                border: "1px solid rgba(148,163,184,0.2)",
-                background: "rgba(2,6,23,0.6)",
-                color: "#e2e8f0",
-                fontSize: "0.85rem",
-              }}
-            >
-              <option value="">All Organizations</option>
-              {orgs.map((o) => (
-                <option key={o.id} value={o.id}>
-                  {o.name}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label style={{ fontSize: "0.78rem", opacity: 0.7, display: "block", marginBottom: "0.3rem" }}>
-              Status
-            </label>
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value)}
-              style={{
-                padding: "0.4rem 0.6rem",
-                borderRadius: "8px",
-                border: "1px solid rgba(148,163,184,0.2)",
-                background: "rgba(2,6,23,0.6)",
-                color: "#e2e8f0",
-                fontSize: "0.85rem",
-              }}
-            >
-              <option value="">All Statuses</option>
-              {STATUS_OPTIONS.map((s) => (
-                <option key={s} value={s}>
-                  {s.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase())}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div style={{ display: "flex", alignItems: "flex-end" }}>
-            <button
-              onClick={loadComplaints}
-              style={{
-                padding: "0.45rem 0.85rem",
-                borderRadius: "8px",
-                border: "1px solid rgba(255,255,255,0.2)",
-                background: "rgba(14,165,233,0.25)",
-                color: "#e2e8f0",
-                cursor: "pointer",
-                fontSize: "0.85rem",
-                fontWeight: 600,
-              }}
-            >
+        <Card className="p-4">
+          <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end">
+            <div className="grid min-w-0 gap-2 sm:w-60">
+              <Label htmlFor="filter-org">Organization</Label>
+              <NativeSelect id="filter-org" value={filterOrg} onChange={(e) => setFilterOrg(e.target.value)}>
+                <option value="">All Organizations</option>
+                {orgs.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <div className="grid min-w-0 gap-2 sm:w-52">
+              <Label htmlFor="filter-status">Status</Label>
+              <NativeSelect id="filter-status" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
+                <option value="">All Statuses</option>
+                {STATUS_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {formatStatus(s)}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <Button variant="outline" onClick={loadComplaints} disabled={loading}>
+              {loading ? <Loader2 className="animate-spin" aria-hidden="true" /> : <RefreshCw aria-hidden="true" />}
               Refresh
-            </button>
+            </Button>
           </div>
-        </div>
+        </Card>
 
-        {/* Summary cards */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(140px, 1fr))", gap: "0.75rem" }}>
+        {/* Summary cards: counts within the current filter; click to filter by status */}
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           {STATUS_OPTIONS.map((s) => {
             const count = complaints.filter((c) => c.status === s).length;
+            const selected = filterStatus === s;
             return (
-              <div
+              <button
                 key={s}
-                style={{
-                  padding: "1rem",
-                  borderRadius: "14px",
-                  background: "rgba(15, 23, 42, 0.85)",
-                  border: `1px solid ${STATUS_COLORS[s]}40`,
-                  textAlign: "center",
-                }}
+                type="button"
+                aria-pressed={selected}
+                onClick={() => setFilterStatus(selected ? "" : s)}
+                className={cn(
+                  "flex min-h-11 flex-col gap-1 rounded-xl border bg-card p-4 text-left transition-colors hover:bg-surface-2",
+                  selected ? "border-primary bg-nav-active" : "border-border"
+                )}
               >
-                <p style={{ margin: 0, fontSize: "1.6rem", fontWeight: 700, color: STATUS_COLORS[s] }}>{count}</p>
-                <p style={{ margin: "0.3rem 0 0", fontSize: "0.78rem", opacity: 0.7 }}>
-                  {s.replace("_", " ").replace(/\b\w/g, (c) => c.toUpperCase())}
-                </p>
-              </div>
+                <span className={cn("font-grotesk text-3xl font-bold leading-none tabular-nums", STATUS_TONE[s])}>
+                  {count}
+                </span>
+                <span className="text-base font-medium text-foreground">{formatStatus(s)}</span>
+                <span className="text-sm text-text-muted">in current filter</span>
+              </button>
             );
           })}
         </div>
 
         {/* Complaints grouped by org */}
-        {loading ? (
-          <p style={{ opacity: 0.5 }}>Loading complaints...</p>
-        ) : complaints.length === 0 ? (
-          <div
-            style={{
-              padding: "2rem",
-              borderRadius: "14px",
-              background: "rgba(15, 23, 42, 0.7)",
-              textAlign: "center",
-              opacity: 0.5,
-            }}
-          >
-            No complaints found.
-          </div>
-        ) : (
-          Object.entries(grouped).map(([orgName, orgComplaints]) => (
-            <section key={orgName}>
-              <h2
-                style={{
-                  fontSize: "1.1rem",
-                  fontWeight: 600,
-                  margin: "0 0 0.75rem",
-                  padding: "0.5rem 0",
-                  borderBottom: "1px solid rgba(148,163,184,0.15)",
-                }}
-              >
-                {orgName} ({orgComplaints.length})
-              </h2>
-              <div style={{ display: "grid", gap: "0.75rem" }}>
-                {orgComplaints.map((c) => (
-                  <div
-                    key={c.id}
-                    style={{
-                      padding: "1.25rem",
-                      borderRadius: "14px",
-                      background: "rgba(15, 23, 42, 0.85)",
-                      border: `1px solid ${STATUS_COLORS[c.status] || "#6b7280"}30`,
-                    }}
-                  >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", flexWrap: "wrap", gap: "0.5rem" }}>
-                      <div>
-                        <h3 style={{ margin: 0, fontSize: "1.05rem", fontWeight: 600 }}>{c.subject}</h3>
-                        <p style={{ margin: "0.3rem 0 0", fontSize: "0.82rem", opacity: 0.65 }}>
-                          Filed by: <strong>{c.filed_by_email}</strong> ({c.filed_by_role})
-                          {c.against_user_email && (
-                            <> · Against: <strong>{c.against_user_email}</strong></>
-                          )}
-                        </p>
-                      </div>
-                      <span
-                        style={{
-                          padding: "0.25rem 0.65rem",
-                          borderRadius: "999px",
-                          background: `${STATUS_COLORS[c.status] || "#6b7280"}25`,
-                          color: STATUS_COLORS[c.status] || "#6b7280",
-                          fontSize: "0.75rem",
-                          fontWeight: 700,
-                          textTransform: "uppercase",
-                          letterSpacing: "0.05em",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {c.status.replace("_", " ")}
-                      </span>
-                    </div>
+        <div aria-live="polite" aria-busy={loading} className="flex flex-col gap-5">
+          {hasLoaded && loading ? (
+            <p role="status" className="flex items-center gap-2 text-sm text-text-secondary">
+              <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+              Updating…
+            </p>
+          ) : null}
 
-                    <p
-                      style={{
-                        margin: "0.75rem 0 0",
-                        fontSize: "0.9rem",
-                        lineHeight: 1.5,
-                        padding: "0.75rem",
-                        borderRadius: "10px",
-                        background: "rgba(2,6,23,0.5)",
-                        whiteSpace: "pre-wrap",
-                      }}
-                    >
-                      {c.message}
-                    </p>
-
-                    {c.admin_response && (
-                      <div
-                        style={{
-                          margin: "0.75rem 0 0",
-                          padding: "0.75rem",
-                          borderRadius: "10px",
-                          background: "rgba(14,165,233,0.1)",
-                          border: "1px solid rgba(14,165,233,0.2)",
-                        }}
-                      >
-                        <p style={{ margin: 0, fontSize: "0.78rem", fontWeight: 600, opacity: 0.7 }}>Admin Response:</p>
-                        <p style={{ margin: "0.3rem 0 0", fontSize: "0.88rem", whiteSpace: "pre-wrap" }}>
-                          {c.admin_response}
-                        </p>
-                      </div>
-                    )}
-
-                    <div style={{ margin: "0.75rem 0 0", display: "flex", gap: "0.5rem", alignItems: "center", flexWrap: "wrap" }}>
-                      <span style={{ fontSize: "0.72rem", opacity: 0.4 }}>
-                        {new Date(c.created_at).toLocaleString()}
-                      </span>
-                      <div style={{ flex: 1 }} />
-
-                      {respondingId === c.id ? (
-                        <div style={{ width: "100%", marginTop: "0.5rem", display: "flex", flexDirection: "column", gap: "0.5rem" }}>
-                          <select
-                            value={responseStatus}
-                            onChange={(e) => setResponseStatus(e.target.value)}
-                            style={{
-                              padding: "0.4rem 0.6rem",
-                              borderRadius: "8px",
-                              border: "1px solid rgba(148,163,184,0.2)",
-                              background: "rgba(2,6,23,0.6)",
-                              color: "#e2e8f0",
-                              fontSize: "0.85rem",
-                            }}
-                          >
-                            <option value="">Keep current status</option>
-                            {STATUS_OPTIONS.map((s) => (
-                              <option key={s} value={s}>
-                                {s.replace("_", " ").replace(/\b\w/g, (ch) => ch.toUpperCase())}
-                              </option>
-                            ))}
-                          </select>
-                          <textarea
-                            value={responseText}
-                            onChange={(e) => setResponseText(e.target.value)}
-                            placeholder="Write an admin response..."
-                            rows={3}
-                            style={{
-                              padding: "0.6rem",
-                              borderRadius: "10px",
-                              border: "1px solid rgba(148,163,184,0.2)",
-                              background: "rgba(2,6,23,0.6)",
-                              color: "#e2e8f0",
-                              fontSize: "0.85rem",
-                              resize: "vertical",
-                            }}
-                          />
-                          <div style={{ display: "flex", gap: "0.5rem" }}>
-                            <button
-                              onClick={() => handleRespond(c.id)}
-                              disabled={saving}
-                              style={{
-                                padding: "0.45rem 0.85rem",
-                                borderRadius: "8px",
-                                border: "none",
-                                background: saving ? "#374151" : "#0ea5e9",
-                                color: "white",
-                                cursor: saving ? "not-allowed" : "pointer",
-                                fontWeight: 600,
-                                fontSize: "0.82rem",
-                              }}
-                            >
-                              {saving ? "Saving..." : "Save"}
-                            </button>
-                            <button
-                              onClick={() => {
-                                setRespondingId(null);
-                                setResponseText("");
-                                setResponseStatus("");
-                              }}
-                              style={{
-                                padding: "0.45rem 0.85rem",
-                                borderRadius: "8px",
-                                border: "1px solid rgba(255,255,255,0.2)",
-                                background: "transparent",
-                                color: "#e2e8f0",
-                                cursor: "pointer",
-                                fontSize: "0.82rem",
-                              }}
-                            >
-                              Cancel
-                            </button>
+          {showSkeleton ? (
+            <div role="status" className="space-y-3">
+              <span className="sr-only">Loading complaints...</span>
+              <CardSkeleton lines={3} />
+              <CardSkeleton lines={3} />
+            </div>
+          ) : loadError && !hasLoaded ? (
+            <ErrorState message={loadError} onRetry={loadComplaints} />
+          ) : (
+            <>
+              {loadError ? (
+                <div
+                  role="alert"
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-base text-danger-fg"
+                >
+                  <span>{loadError}</span>
+                  <Button variant="outline" size="sm" onClick={loadComplaints}>
+                    Retry
+                  </Button>
+                </div>
+              ) : null}
+              {complaints.length === 0 ? (
+                <EmptyState title="No complaints found" description="Nothing matches the current filters." />
+              ) : (
+                Object.entries(grouped).map(([orgName, orgComplaints], groupIndex) => (
+                  <section key={orgName} aria-labelledby={`org-group-${groupIndex}`} className="space-y-3">
+                    <h2 id={`org-group-${groupIndex}`} className="font-grotesk text-lg font-semibold text-foreground">
+                      {orgName} <span className="text-text-muted">({orgComplaints.length})</span>
+                    </h2>
+                    <div className="grid gap-3">
+                      {orgComplaints.map((c) => (
+                        <Card key={c.id} className="space-y-3 p-4 md:p-5">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
+                            <div className="min-w-0 flex-1 space-y-1.5">
+                              <h3 className="break-words text-lg font-semibold text-foreground">{c.subject}</h3>
+                              <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-base text-text-secondary">
+                                <span>Filed by</span>
+                                <strong className="break-all font-semibold text-foreground">{c.filed_by_email}</strong>
+                                <RoleBadge role={c.filed_by_role} />
+                                {c.against_user_email ? (
+                                  <>
+                                    <span aria-hidden="true">·</span>
+                                    <span>Against</span>
+                                    <strong className="break-all font-semibold text-foreground">
+                                      {c.against_user_email}
+                                    </strong>
+                                  </>
+                                ) : null}
+                              </p>
+                            </div>
+                            <StatusBadge status={c.status} />
                           </div>
-                        </div>
-                      ) : (
-                        <div style={{ display: "flex", gap: "0.5rem", flexWrap: "wrap", alignItems: "center" }}>
-                          {/* Quick status buttons */}
-                          {STATUS_OPTIONS.filter((s) => s !== c.status).map((s) => (
-                            <button
-                              key={s}
-                              onClick={async () => {
-                                try {
-                                  await fetch(`${API_BASE}/api/admin/complaints/${c.id}`, {
-                                    method: "PATCH",
-                                    headers: {
-                                      Authorization: `Bearer ${authToken}`,
-                                      "Content-Type": "application/json",
-                                    },
-                                    body: JSON.stringify({ status: s }),
-                                  });
-                                  loadComplaints();
-                                } catch {
-                                  // ignore
-                                }
-                              }}
-                              style={{
-                                padding: "0.3rem 0.6rem",
-                                borderRadius: "6px",
-                                border: `1px solid ${STATUS_COLORS[s]}40`,
-                                background: `${STATUS_COLORS[s]}15`,
-                                color: STATUS_COLORS[s],
-                                cursor: "pointer",
-                                fontSize: "0.72rem",
-                                fontWeight: 600,
+
+                          <p className="whitespace-pre-wrap break-words text-base text-foreground">{c.message}</p>
+
+                          {c.admin_response ? (
+                            <div className="rounded-xl border border-border bg-inset p-3">
+                              <p className="text-sm font-semibold text-text-secondary">Admin response</p>
+                              <p className="mt-1 whitespace-pre-wrap break-words text-base text-foreground">
+                                {c.admin_response}
+                              </p>
+                            </div>
+                          ) : null}
+
+                          <div className="flex flex-wrap items-center gap-2">
+                            <time dateTime={c.created_at} className="mr-auto text-sm text-text-muted">
+                              {formatTimestamp(c.created_at)}
+                            </time>
+
+                            {respondingId === c.id ? null : (
+                              <>
+                                <DropdownMenu>
+                                  <DropdownMenuTrigger asChild>
+                                    <Button size="sm" variant="outline" disabled={statusBusyId === c.id}>
+                                      {statusBusyId === c.id ? (
+                                        <Loader2 className="animate-spin" aria-hidden="true" />
+                                      ) : null}
+                                      Change status
+                                      <ChevronDown aria-hidden="true" />
+                                    </Button>
+                                  </DropdownMenuTrigger>
+                                  <DropdownMenuContent align="end">
+                                    <DropdownMenuLabel>Mark as</DropdownMenuLabel>
+                                    {STATUS_OPTIONS.filter((s) => s !== c.status).map((s) => (
+                                      <DropdownMenuItem key={s} onSelect={() => handleChangeStatus(c.id, s)}>
+                                        {formatStatus(s)}
+                                      </DropdownMenuItem>
+                                    ))}
+                                  </DropdownMenuContent>
+                                </DropdownMenu>
+                                <Button
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => {
+                                    setRespondingId(c.id);
+                                    setResponseText(c.admin_response || "");
+                                    setResponseStatus(c.status);
+                                  }}
+                                >
+                                  <Reply aria-hidden="true" />
+                                  Respond
+                                </Button>
+                                <Link href="/messages" className={buttonVariants({ size: "sm", variant: "ghost" })}>
+                                  <MessageSquare aria-hidden="true" />
+                                  Open chat
+                                </Link>
+                              </>
+                            )}
+                          </div>
+
+                          {respondingId === c.id ? (
+                            <form
+                              className="grid gap-3 rounded-xl border border-border-strong bg-inset p-3"
+                              onSubmit={(event) => {
+                                event.preventDefault();
+                                handleRespond(c.id);
                               }}
                             >
-                              Mark {s.replace("_", " ").replace(/\b\w/g, (ch) => ch.toUpperCase())}
-                            </button>
-                          ))}
-                          <button
-                            onClick={() => {
-                              setRespondingId(c.id);
-                              setResponseText(c.admin_response || "");
-                              setResponseStatus(c.status);
-                            }}
-                            style={{
-                              padding: "0.35rem 0.7rem",
-                              borderRadius: "8px",
-                              border: "1px solid rgba(255,255,255,0.2)",
-                              background: "rgba(14,165,233,0.2)",
-                              color: "#e2e8f0",
-                              cursor: "pointer",
-                              fontSize: "0.8rem",
-                              fontWeight: 600,
-                            }}
-                          >
-                            Respond
-                          </button>
-                          <Link
-                            href={`/messages`}
-                            style={{
-                              padding: "0.35rem 0.7rem",
-                              borderRadius: "8px",
-                              border: "1px solid rgba(255,255,255,0.2)",
-                              background: "rgba(148,163,184,0.15)",
-                              color: "#e2e8f0",
-                              textDecoration: "none",
-                              fontSize: "0.8rem",
-                              fontWeight: 600,
-                            }}
-                          >
-                            Open Chat
-                          </Link>
-                        </div>
-                      )}
+                              <div className="grid gap-2">
+                                <Label htmlFor={`resp-status-${c.id}`}>Status</Label>
+                                <NativeSelect
+                                  id={`resp-status-${c.id}`}
+                                  value={responseStatus}
+                                  onChange={(e) => setResponseStatus(e.target.value)}
+                                >
+                                  <option value="">Keep current status</option>
+                                  {STATUS_OPTIONS.map((s) => (
+                                    <option key={s} value={s}>
+                                      {formatStatus(s)}
+                                    </option>
+                                  ))}
+                                </NativeSelect>
+                              </div>
+                              <div className="grid gap-2">
+                                <Label htmlFor={`resp-text-${c.id}`}>Response</Label>
+                                <Textarea
+                                  id={`resp-text-${c.id}`}
+                                  value={responseText}
+                                  onChange={(e) => setResponseText(e.target.value)}
+                                  placeholder="Write an admin response..."
+                                  rows={3}
+                                />
+                              </div>
+                              <div className="flex flex-wrap gap-2">
+                                <Button type="submit" size="sm" disabled={saving}>
+                                  {saving ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
+                                  {saving ? "Saving..." : "Save"}
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() => {
+                                    setRespondingId(null);
+                                    setResponseText("");
+                                    setResponseStatus("");
+                                  }}
+                                >
+                                  Cancel
+                                </Button>
+                              </div>
+                            </form>
+                          ) : null}
+                        </Card>
+                      ))}
                     </div>
-                  </div>
-                ))}
-              </div>
-            </section>
-          ))
-        )}
+                  </section>
+                ))
+              )}
+            </>
+          )}
+        </div>
       </div>
-    </main>
+    </AppShell>
   );
 }

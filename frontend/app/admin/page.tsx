@@ -1,32 +1,57 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { supabase } from "../../lib/supabaseClient";
+import { Building2, Loader2, Pencil, Plus, RefreshCw, Search, Trash2, X, Check } from "lucide-react";
+import { PasswordInput } from "@/components/auth/PasswordInput";
+import { StatusBadge } from "@/components/data/StatusBadge";
+import { ConfirmDialog } from "@/components/feedback/ConfirmDialog";
+import { EmptyState } from "@/components/feedback/EmptyState";
+import { ErrorState } from "@/components/feedback/ErrorState";
+import { CardSkeleton, TableRowsSkeleton } from "@/components/feedback/Skeletons";
+import { AppShell } from "@/components/layout/AppShell";
+import { PageHeader } from "@/components/layout/PageHeader";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { useToast } from "@/hooks/use-toast";
+import { useAuthSession } from "@/hooks/useAuthSession";
+import { useRole } from "@/hooks/useRole";
+import type { OrgRow, TrainerRow } from "@/lib/types";
+import { cn } from "@/lib/utils";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
-
-type TrainerRow = {
-  user_id: string;
-  email: string;
-  organization_id: string;
-  organization_name: string;
-  role: string;
-};
-
-type OrgRow = {
-  id: string;
-  name: string;
-  created_at: string;
-};
 
 type TrainerEdits = Record<string, { email?: string; password?: string; orgId?: string }>;
 
 type OrgEdits = Record<string, { name?: string }>;
 
+/** What a handler did: `skipped` = its original guard returned early (nothing was sent). */
+type Outcome = "ok" | "skipped" | "failed";
+
+type ConfirmState =
+  | { kind: "remove-trainer"; id: string; email: string }
+  | { kind: "disable" | "enable"; id: string; email: string }
+  | { kind: "delete-org"; id: string; name: string };
+
 export default function AdminPage() {
   const router = useRouter();
-  const [authToken, setAuthToken] = useState<string>("");
+  const { toast } = useToast();
+  const { authToken, authEmail } = useAuthSession();
+  const { role, organizationName, loading: roleLoading } = useRole(authToken);
+
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
   const [trainers, setTrainers] = useState<TrainerRow[]>([]);
@@ -35,55 +60,39 @@ export default function AdminPage() {
   const [createOrgName, setCreateOrgName] = useState<string>("");
   const [createOrgId, setCreateOrgId] = useState<string>("");
   const [createPassword, setCreatePassword] = useState<string>("");
-  const [showCreatePassword, setShowCreatePassword] = useState<boolean>(false);
   const [createOrgOnly, setCreateOrgOnly] = useState<string>("");
   const [trainerEdits, setTrainerEdits] = useState<TrainerEdits>({});
   const [orgEdits, setOrgEdits] = useState<OrgEdits>({});
   const [busy, setBusy] = useState<string>("");
 
+  // UI-only state
+  const [createOpen, setCreateOpen] = useState<boolean>(false);
+  const [editFor, setEditFor] = useState<string | null>(null);
+  const [moveFor, setMoveFor] = useState<string | null>(null);
+  const [dialogHint, setDialogHint] = useState<string>("");
+  const [confirmState, setConfirmState] = useState<ConfirmState | null>(null);
+  const [query, setQuery] = useState<string>("");
+  // The API does not report whether an account is disabled; track what we have done this session.
+  const [accountStatus, setAccountStatus] = useState<Record<string, "active" | "disabled">>({});
+  const loadedOnce = useRef<boolean>(false);
+
+  // Non-admins are sent to /analytics (unchanged); no session is handled by useAuthSession (-> /login).
   useEffect(() => {
-    let active = true;
-
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      const session = data.session;
-      if (!session) {
-        router.push("/login");
-        return;
-      }
-      setAuthToken(session.access_token);
-    });
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
-        setAuthToken("");
-        router.push("/login");
-        return;
-      }
-      setAuthToken(session.access_token);
-    });
-
-    return () => {
-      active = false;
-      authListener?.subscription.unsubscribe();
-    };
-  }, [router]);
+    if (roleLoading) return;
+    if (role !== "admin") {
+      router.push("/analytics");
+    }
+  }, [roleLoading, role, router]);
 
   useEffect(() => {
-    if (!authToken) return;
+    if (!authToken || role !== "admin") return;
     let active = true;
 
     async function boot() {
-      setLoading(true);
+      // Keep the page content on token refreshes; only the first load shows the skeleton.
+      if (!loadedOnce.current) setLoading(true);
       setError("");
       try {
-        const adminRes = await fetch(`${API_BASE}/api/admin/me`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-        if (!adminRes.ok) {
-          router.push("/analytics");
-          return;
-        }
         const [trainerRes, orgRes] = await Promise.all([
           fetch(`${API_BASE}/api/admin/trainers`, {
             headers: { Authorization: `Bearer ${authToken}` },
@@ -102,6 +111,7 @@ export default function AdminPage() {
         if (!active) return;
         setTrainers(Array.isArray(trainerPayload?.trainers) ? trainerPayload.trainers : []);
         setOrgs(Array.isArray(orgPayload?.organizations) ? orgPayload.organizations : []);
+        loadedOnce.current = true;
       } catch (err) {
         console.error("Failed to load admin data", err);
         const isNetworkError = err instanceof TypeError && String(err.message).includes("fetch");
@@ -120,7 +130,7 @@ export default function AdminPage() {
     return () => {
       active = false;
     };
-  }, [authToken, router]);
+  }, [authToken, role]);
 
   function updateTrainerEdit(userId: string, key: "email" | "password" | "orgId", value: string) {
     setTrainerEdits((prev) => ({
@@ -134,6 +144,10 @@ export default function AdminPage() {
       ...prev,
       [orgId]: { ...prev[orgId], name: value },
     }));
+  }
+
+  function fail(title: string) {
+    toast({ variant: "destructive", title, description: "Use Retry in the banner to reload the data." });
   }
 
   async function refresh() {
@@ -156,6 +170,7 @@ export default function AdminPage() {
       const orgPayload = await orgRes.json();
       setTrainers(Array.isArray(trainerPayload?.trainers) ? trainerPayload.trainers : []);
       setOrgs(Array.isArray(orgPayload?.organizations) ? orgPayload.organizations : []);
+      loadedOnce.current = true;
     } catch (err) {
       console.error("Failed to refresh admin data", err);
       setError("Failed to refresh admin data");
@@ -164,8 +179,8 @@ export default function AdminPage() {
     }
   }
 
-  async function handleCreateTrainer() {
-    if (!authToken || !createEmail) return;
+  async function handleCreateTrainer(): Promise<Outcome> {
+    if (!authToken || !createEmail) return "skipped";
     setBusy("create-trainer");
     setError("");
     try {
@@ -185,23 +200,27 @@ export default function AdminPage() {
       if (!res.ok) {
         throw new Error(`Create trainer failed (${res.status})`);
       }
+      toast({ variant: "success", title: "Trainer created", description: createEmail });
       setCreateEmail("");
       setCreateOrgName("");
       setCreateOrgId("");
       setCreatePassword("");
       await refresh();
+      return "ok";
     } catch (err) {
       console.error("Failed to create trainer", err);
       setError("Failed to create trainer");
+      fail("Failed to create trainer");
+      return "failed";
     } finally {
       setBusy("");
     }
   }
 
-  async function handleUpdateUser(userId: string) {
-    if (!authToken) return;
+  async function handleUpdateUser(userId: string): Promise<Outcome> {
+    if (!authToken) return "skipped";
     const edits = trainerEdits[userId] || {};
-    if (!edits.email && !edits.password) return;
+    if (!edits.email && !edits.password) return "skipped";
 
     setBusy(`update-user-${userId}`);
     setError("");
@@ -217,20 +236,24 @@ export default function AdminPage() {
       if (!res.ok) {
         throw new Error(`Update user failed (${res.status})`);
       }
-      setTrainerEdits((prev) => ({ ...prev, [userId]: { ...prev[userId], password: "" } }));
+      toast({ variant: "success", title: "Account updated" });
+      setTrainerEdits((prev) => ({ ...prev, [userId]: { ...prev[userId], email: "", password: "" } }));
       await refresh();
+      return "ok";
     } catch (err) {
       console.error("Failed to update user", err);
       setError("Failed to update user");
+      fail("Failed to update user");
+      return "failed";
     } finally {
       setBusy("");
     }
   }
 
-  async function handleMoveTrainer(userId: string) {
-    if (!authToken) return;
+  async function handleMoveTrainer(userId: string): Promise<Outcome> {
+    if (!authToken) return "skipped";
     const edits = trainerEdits[userId];
-    if (!edits?.orgId) return;
+    if (!edits?.orgId) return "skipped";
 
     setBusy(`move-trainer-${userId}`);
     setError("");
@@ -246,19 +269,22 @@ export default function AdminPage() {
       if (!res.ok) {
         throw new Error(`Move trainer failed (${res.status})`);
       }
+      toast({ variant: "success", title: "Trainer moved" });
       await refresh();
+      return "ok";
     } catch (err) {
       console.error("Failed to move trainer", err);
       setError("Failed to move trainer");
+      fail("Failed to move trainer");
+      return "failed";
     } finally {
       setBusy("");
     }
   }
 
-  async function handleRemoveTrainer(userId: string) {
-    if (!authToken) return;
-    const confirmed = window.confirm("Remove trainer role? The user account will remain active.");
-    if (!confirmed) return;
+  // Confirmation now happens in <ConfirmDialog> (same wording as the old window.confirm).
+  async function handleRemoveTrainer(userId: string): Promise<Outcome> {
+    if (!authToken) return "skipped";
 
     setBusy(`remove-trainer-${userId}`);
     setError("");
@@ -270,20 +296,22 @@ export default function AdminPage() {
       if (!res.ok) {
         throw new Error(`Remove trainer failed (${res.status})`);
       }
+      toast({ variant: "success", title: "Trainer role removed" });
       await refresh();
+      return "ok";
     } catch (err) {
       console.error("Failed to remove trainer", err);
       setError("Failed to remove trainer");
+      fail("Failed to remove trainer");
+      return "failed";
     } finally {
       setBusy("");
     }
   }
 
-  async function handleDisableUser(userId: string, enable: boolean) {
-    if (!authToken) return;
+  async function handleDisableUser(userId: string, enable: boolean): Promise<Outcome> {
+    if (!authToken) return "skipped";
     const action = enable ? "enable" : "disable";
-    const confirmed = window.confirm(`Are you sure you want to ${action} this account?`);
-    if (!confirmed) return;
 
     setBusy(`${action}-${userId}`);
     setError("");
@@ -295,17 +323,22 @@ export default function AdminPage() {
       if (!res.ok) {
         throw new Error(`${action} failed (${res.status})`);
       }
+      setAccountStatus((prev) => ({ ...prev, [userId]: enable ? "active" : "disabled" }));
+      toast({ variant: "success", title: enable ? "Account enabled" : "Account disabled" });
       await refresh();
+      return "ok";
     } catch (err) {
       console.error(`Failed to ${action} user`, err);
       setError(`Failed to ${action} user`);
+      fail(`Failed to ${action} user`);
+      return "failed";
     } finally {
       setBusy("");
     }
   }
 
-  async function handleCreateOrg() {
-    if (!authToken || !createOrgOnly) return;
+  async function handleCreateOrg(): Promise<Outcome> {
+    if (!authToken || !createOrgOnly) return "skipped";
     setBusy("create-org");
     setError("");
     try {
@@ -320,25 +353,24 @@ export default function AdminPage() {
       if (!res.ok) {
         throw new Error(`Create org failed (${res.status})`);
       }
+      toast({ variant: "success", title: "Organization created", description: createOrgOnly });
       setCreateOrgOnly("");
       await refresh();
+      return "ok";
     } catch (err) {
       console.error("Failed to create organization", err);
       setError("Failed to create organization");
+      fail("Failed to create organization");
+      return "failed";
     } finally {
       setBusy("");
     }
   }
 
-  async function handleLogout() {
-    await supabase.auth.signOut();
-    router.push("/login");
-  }
-
-  async function handleRenameOrg(orgId: string) {
-    if (!authToken) return;
+  async function handleRenameOrg(orgId: string): Promise<Outcome> {
+    if (!authToken) return "skipped";
     const edits = orgEdits[orgId];
-    if (!edits?.name) return;
+    if (!edits?.name) return "skipped";
 
     setBusy(`rename-org-${orgId}`);
     setError("");
@@ -354,19 +386,26 @@ export default function AdminPage() {
       if (!res.ok) {
         throw new Error(`Rename org failed (${res.status})`);
       }
+      toast({ variant: "success", title: "Organization renamed" });
+      setOrgEdits((prev) => {
+        const next = { ...prev };
+        delete next[orgId];
+        return next;
+      });
       await refresh();
+      return "ok";
     } catch (err) {
       console.error("Failed to rename organization", err);
       setError("Failed to rename organization");
+      fail("Failed to rename organization");
+      return "failed";
     } finally {
       setBusy("");
     }
   }
 
-  async function handleDeleteOrg(orgId: string) {
-    if (!authToken) return;
-    const confirmed = window.confirm("Delete this organization and all memberships?");
-    if (!confirmed) return;
+  async function handleDeleteOrg(orgId: string): Promise<Outcome> {
+    if (!authToken) return "skipped";
 
     setBusy(`delete-org-${orgId}`);
     setError("");
@@ -378,443 +417,615 @@ export default function AdminPage() {
       if (!res.ok) {
         throw new Error(`Delete org failed (${res.status})`);
       }
+      toast({ variant: "success", title: "Organization deleted" });
       await refresh();
+      return "ok";
     } catch (err) {
       console.error("Failed to delete organization", err);
       setError("Failed to delete organization");
+      fail("Failed to delete organization");
+      return "failed";
     } finally {
       setBusy("");
     }
+  }
+
+  function renderTrainerActions(trainer: TrainerRow, align: "end" | "start") {
+    const status = accountStatus[trainer.user_id];
+    return (
+            <div className={cn("flex flex-wrap gap-2", align === "end" && "justify-end")}>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setDialogHint("");
+                  setEditFor(trainer.user_id);
+                }}
+              >
+                <Pencil aria-hidden="true" />
+                Edit
+              </Button>
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  setDialogHint("");
+                  setMoveFor(trainer.user_id);
+                }}
+              >
+                <Building2 aria-hidden="true" />
+                Move org
+              </Button>
+              {status !== "disabled" ? (
+                <Button
+                  size="sm"
+                  variant="danger-soft"
+                  onClick={() =>
+                    setConfirmState({ kind: "disable", id: trainer.user_id, email: trainer.email })
+                  }
+                  disabled={busy === `disable-${trainer.user_id}`}
+                >
+                  Disable
+                </Button>
+              ) : null}
+              {status !== "active" ? (
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() =>
+                    setConfirmState({ kind: "enable", id: trainer.user_id, email: trainer.email })
+                  }
+                  disabled={busy === `enable-${trainer.user_id}`}
+                >
+                  Enable
+                </Button>
+              ) : null}
+              <Button
+                size="sm"
+                variant="danger-soft"
+                onClick={() =>
+                  setConfirmState({ kind: "remove-trainer", id: trainer.user_id, email: trainer.email })
+                }
+                disabled={busy === `remove-trainer-${trainer.user_id}`}
+              >
+                <Trash2 aria-hidden="true" />
+                Remove trainer
+              </Button>
+            </div>
+    );
+  }
+
+  function renderTrainerStatus(userId: string) {
+    const status = accountStatus[userId];
+    return (
+      <>
+        {status === "disabled" ? (
+          <Badge variant="destructive">Disabled</Badge>
+        ) : status === "active" ? (
+          <StatusBadge status="active" />
+        ) : (
+          <Badge variant="secondary" title="The API does not report account status">
+            Unknown
+          </Badge>
+        )}
+      </>
+    );
   }
 
   const sortedOrgs = useMemo(() => {
     return [...orgs].sort((a, b) => a.name.localeCompare(b.name));
   }, [orgs]);
 
-  return (
-    <main
-      data-legacy
-      style={{
-        minHeight: "100vh",
-        padding: "3.5rem 1.5rem 4rem",
-        background:
-          "radial-gradient(circle at top, rgba(59, 130, 246, 0.2), transparent 55%), linear-gradient(135deg, #0b1220, #121b33)",
-        color: "#e2e8f0",
-        fontFamily: "'Space Grotesk', system-ui, -apple-system, sans-serif",
-      }}
-    >
-      <section style={{ maxWidth: "1100px", margin: "0 auto" }}>
-        <header style={{ display: "flex", justifyContent: "space-between", gap: "1rem", flexWrap: "wrap" }}>
-          <div>
-            <p style={{ textTransform: "uppercase", letterSpacing: "0.2em", fontSize: "0.7rem", opacity: 0.7 }}>
-              Admin Console
-            </p>
-            <h1 style={{ margin: "0.4rem 0", fontSize: "2.6rem" }}>Sales Agent Control Room</h1>
-            <p style={{ margin: 0, opacity: 0.7, maxWidth: "540px" }}>
-              Create trainers, manage organizations, and control account access.
-            </p>
-          </div>
-          <div style={{ display: "flex", gap: "0.75rem", alignItems: "center" }}>
-            <button
-              onClick={refresh}
-              disabled={busy === "refresh"}
-              style={{
-                padding: "0.65rem 1.2rem",
-                borderRadius: "999px",
-                border: "1px solid rgba(148, 163, 184, 0.2)",
-                background: "rgba(15, 23, 42, 0.8)",
-                color: "#e2e8f0",
-                cursor: busy === "refresh" ? "not-allowed" : "pointer",
-              }}
-            >
-              {busy === "refresh" ? "Refreshing..." : "Refresh"}
-            </button>
-            <button
-              onClick={handleLogout}
-              style={{
-                padding: "0.65rem 1.2rem",
-                borderRadius: "999px",
-                border: "1px solid rgba(248, 113, 113, 0.4)",
-                background: "rgba(127, 29, 29, 0.6)",
-                color: "#fecaca",
-                cursor: "pointer",
-              }}
-            >
-              Log out
-            </button>
-            <a
-              href="/messages"
-              style={{
-                padding: "0.65rem 1.2rem",
-                borderRadius: "999px",
-                border: "1px solid rgba(14,165,233,0.3)",
-                background: "rgba(14, 165, 233, 0.15)",
-                color: "#93c5fd",
-                textDecoration: "none",
-                fontWeight: 600,
-              }}
-            >
-              Messages
-            </a>
-            <a
-              href="/admin/complaints"
-              style={{
-                padding: "0.65rem 1.2rem",
-                borderRadius: "999px",
-                border: "1px solid rgba(239,68,68,0.3)",
-                background: "rgba(239, 68, 68, 0.15)",
-                color: "#fca5a5",
-                textDecoration: "none",
-                fontWeight: 600,
-              }}
-            >
-              Complaints
-            </a>
-          </div>
-        </header>
+  const filteredTrainers = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return trainers;
+    return trainers.filter(
+      (t) => t.email.toLowerCase().includes(q) || t.organization_name.toLowerCase().includes(q)
+    );
+  }, [trainers, query]);
 
-        {error && (
+  const editTrainer = trainers.find((t) => t.user_id === editFor) || null;
+  const moveTrainer = trainers.find((t) => t.user_id === moveFor) || null;
+
+  function confirmConfig(state: ConfirmState) {
+    switch (state.kind) {
+      case "remove-trainer":
+        return {
+          title: "Remove trainer role?",
+          description: `The user account will remain active. (${state.email})`,
+          confirmLabel: "Remove trainer",
+          loadingKey: `remove-trainer-${state.id}`,
+          run: () => handleRemoveTrainer(state.id),
+        };
+      case "delete-org":
+        return {
+          title: "Delete this organization and all memberships?",
+          description: state.name,
+          confirmLabel: "Delete organization",
+          loadingKey: `delete-org-${state.id}`,
+          run: () => handleDeleteOrg(state.id),
+        };
+      default:
+        return {
+          title: `Are you sure you want to ${state.kind} this account?`,
+          description: state.email,
+          confirmLabel: state.kind === "enable" ? "Enable" : "Disable",
+          loadingKey: `${state.kind}-${state.id}`,
+          run: () => handleDisableUser(state.id, state.kind === "enable"),
+        };
+    }
+  }
+  const confirmCfg = confirmState ? confirmConfig(confirmState) : null;
+
+  return (
+    <AppShell
+      role={role}
+      email={authEmail}
+      organizationName={organizationName}
+      authToken={authToken}
+    >
+      <div className="mx-auto w-full max-w-6xl space-y-5">
+        <PageHeader
+          eyebrow="Admin console"
+          title="Trainers & organizations"
+          description="Create trainers, manage organizations, and control account access."
+          actions={
+            <>
+              <Button
+                variant="outline"
+                onClick={refresh}
+                disabled={busy === "refresh"}
+              >
+                {busy === "refresh" ? (
+                  <Loader2 className="animate-spin" aria-hidden="true" />
+                ) : (
+                  <RefreshCw aria-hidden="true" />
+                )}
+                {busy === "refresh" ? "Refreshing..." : "Refresh"}
+              </Button>
+              <Button onClick={() => setCreateOpen(true)}>
+                <Plus aria-hidden="true" />
+                Create trainer
+              </Button>
+            </>
+          }
+        />
+
+        {error && loadedOnce.current ? (
           <div
-            style={{
-              marginTop: "1.5rem",
-              padding: "0.9rem 1.2rem",
-              borderRadius: "12px",
-              background: "rgba(248, 113, 113, 0.12)",
-              border: "1px solid rgba(248, 113, 113, 0.4)",
-              color: "#fecaca",
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              gap: "1rem",
-            }}
+            role="alert"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-danger-line bg-danger-soft px-4 py-3 text-base text-danger-fg"
           >
-            <span>{error}</span>
-            <button
-              onClick={() => window.location.reload()}
-              style={{
-                padding: "6px 18px",
-                borderRadius: "8px",
-                border: "1px solid rgba(248, 113, 113, 0.5)",
-                background: "rgba(248, 113, 113, 0.25)",
-                color: "#fecaca",
-                cursor: "pointer",
-                fontWeight: 600,
-                fontSize: "0.85rem",
-                whiteSpace: "nowrap",
-              }}
-            >
+            <span className="min-w-0 break-words">{error}</span>
+            <Button variant="outline" size="sm" onClick={refresh} disabled={busy === "refresh"}>
               Retry
-            </button>
+            </Button>
           </div>
-        )}
+        ) : null}
 
         {loading ? (
-          <div style={{ marginTop: "2rem", opacity: 0.8 }}>Loading admin console...</div>
+          <div role="status" aria-live="polite" className="space-y-5">
+            <span className="sr-only">Loading admin console...</span>
+            <CardSkeleton lines={4} />
+            <CardSkeleton lines={3} />
+          </div>
+        ) : !loadedOnce.current && error ? (
+          <ErrorState message={error} onRetry={refresh} />
         ) : (
-          <div style={{ display: "grid", gap: "2rem", marginTop: "2.5rem" }}>
-            <section
-              style={{
-                padding: "1.8rem",
-                borderRadius: "18px",
-                background: "rgba(15, 23, 42, 0.85)",
-                border: "1px solid rgba(148, 163, 184, 0.15)",
+          <>
+            <Card>
+              <CardHeader className="gap-3 space-y-0 sm:flex-row sm:flex-wrap sm:items-start sm:justify-between">
+                <div className="space-y-1">
+                  <CardTitle>Trainers</CardTitle>
+                  <CardDescription>
+                    Update trainer accounts, move them to another org, or disable access.
+                  </CardDescription>
+                </div>
+                <div className="relative w-full sm:w-72">
+                  <Label htmlFor="trainer-search" className="sr-only">
+                    Search trainers
+                  </Label>
+                  <Search
+                    className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-text-muted"
+                    aria-hidden="true"
+                  />
+                  <Input
+                    id="trainer-search"
+                    type="search"
+                    placeholder="Search email or organization"
+                    value={query}
+                    onChange={(event) => setQuery(event.target.value)}
+                    className="pl-9"
+                    autoComplete="off"
+                  />
+                </div>
+              </CardHeader>
+              <CardContent>
+                {trainers.length === 0 ? (
+                  <EmptyState
+                    title="No trainers yet"
+                    description="Create the first trainer account to get started."
+                    action={
+                      <Button onClick={() => setCreateOpen(true)}>
+                        <Plus aria-hidden="true" />
+                        Create trainer
+                      </Button>
+                    }
+                  />
+                ) : filteredTrainers.length === 0 ? (
+                  <EmptyState title="No matching trainers" description="Try a different search." />
+                ) : (
+                  <>
+                  <div className="hidden md:block">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Email</TableHead>
+                        <TableHead>Organization</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {filteredTrainers.map((trainer) => {
+                        return (
+                          <TableRow key={trainer.user_id}>
+                            <TableCell className="min-w-[200px] break-all font-medium text-foreground">
+                              {trainer.email}
+                            </TableCell>
+                            <TableCell className="min-w-[140px] break-words text-text-secondary">
+                              {trainer.organization_name}
+                            </TableCell>
+                            <TableCell>
+                              {renderTrainerStatus(trainer.user_id)}
+                            </TableCell>
+                            <TableCell>
+                              {renderTrainerActions(trainer, "end")}
+                            </TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                  </div>
+                  <ul className="grid gap-3 md:hidden">
+                    {filteredTrainers.map((trainer) => (
+                      <li key={trainer.user_id} className="space-y-3 rounded-xl border border-border bg-surface-2 p-4">
+                        <div className="flex items-start justify-between gap-3">
+                          <div className="min-w-0">
+                            <p className="break-all text-lg font-medium text-foreground">{trainer.email}</p>
+                            <p className="break-words text-base text-text-secondary">{trainer.organization_name}</p>
+                          </div>
+                          {renderTrainerStatus(trainer.user_id)}
+                        </div>
+                        {renderTrainerActions(trainer, "start")}
+                      </li>
+                    ))}
+                  </ul>
+                  </>
+                )}
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle>Organizations</CardTitle>
+                <CardDescription>Add or rename organizations, or remove them completely.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <form
+                  className="flex flex-col gap-2 sm:flex-row sm:items-end"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    handleCreateOrg();
+                  }}
+                >
+                  <div className="grid flex-1 gap-2">
+                    <Label htmlFor="new-org-name">New organization name</Label>
+                    <Input
+                      id="new-org-name"
+                      type="text"
+                      value={createOrgOnly}
+                      onChange={(event) => setCreateOrgOnly(event.target.value)}
+                      autoComplete="off"
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    disabled={busy === "create-org" || !createOrgOnly}
+                  >
+                    {busy === "create-org" ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Plus aria-hidden="true" />}
+                    {busy === "create-org" ? "Creating..." : "Create organization"}
+                  </Button>
+                </form>
+
+                {sortedOrgs.length === 0 ? (
+                  <EmptyState title="No organizations yet" description="Create one above." />
+                ) : (
+                  <ul className="divide-y divide-border rounded-xl border border-border">
+                    {sortedOrgs.map((org) => {
+                      const editing = orgEdits[org.id] !== undefined;
+                      return (
+                        <li key={org.id} className="flex flex-col gap-3 p-3 sm:flex-row sm:items-center">
+                          <div className="min-w-0 flex-1">
+                            {editing ? (
+                              <>
+                                <Label htmlFor={`rename-${org.id}`} className="sr-only">
+                                  Rename {org.name}
+                                </Label>
+                                <Input
+                                  id={`rename-${org.id}`}
+                                  type="text"
+                                  placeholder="Rename organization"
+                                  value={orgEdits[org.id]?.name || ""}
+                                  onChange={(event) => updateOrgEdit(org.id, event.target.value)}
+                                  autoComplete="off"
+                                />
+                              </>
+                            ) : (
+                              <p className="break-words text-lg font-medium text-foreground md:text-base">{org.name}</p>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {editing ? (
+                              <>
+                                <Button
+                                  size="sm"
+                                  onClick={() => handleRenameOrg(org.id)}
+                                  disabled={busy === `rename-org-${org.id}` || !orgEdits[org.id]?.name}
+                                >
+                                  <Check aria-hidden="true" />
+                                  Save
+                                </Button>
+                                <Button
+                                  size="sm"
+                                  variant="ghost"
+                                  onClick={() =>
+                                    setOrgEdits((prev) => {
+                                      const next = { ...prev };
+                                      delete next[org.id];
+                                      return next;
+                                    })
+                                  }
+                                >
+                                  <X aria-hidden="true" />
+                                  Cancel
+                                </Button>
+                              </>
+                            ) : (
+                              <Button
+                                size="sm"
+                                variant="secondary"
+                                onClick={() => updateOrgEdit(org.id, org.name)}
+                              >
+                                <Pencil aria-hidden="true" />
+                                Rename
+                              </Button>
+                            )}
+                            <Button
+                              size="sm"
+                              variant="danger-soft"
+                              onClick={() => setConfirmState({ kind: "delete-org", id: org.id, name: org.name })}
+                              disabled={busy === `delete-org-${org.id}`}
+                            >
+                              <Trash2 aria-hidden="true" />
+                              Delete
+                            </Button>
+                          </div>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          </>
+        )}
+      </div>
+
+      {/* Create trainer */}
+      <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+        <DialogContent>
+          <form
+            className="grid gap-4"
+            onSubmit={async (event) => {
+              event.preventDefault();
+              const outcome = await handleCreateTrainer();
+              if (outcome === "ok") setCreateOpen(false);
+            }}
+          >
+            <DialogHeader>
+              <DialogTitle>Create trainer</DialogTitle>
+              <DialogDescription>
+                Invite a trainer account and automatically create an organization.
+              </DialogDescription>
+            </DialogHeader>
+            <div className="grid gap-2">
+              <Label htmlFor="create-email">Email</Label>
+              <Input
+                id="create-email"
+                type="email"
+                placeholder="trainer@company.com"
+                value={createEmail}
+                onChange={(event) => setCreateEmail(event.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="create-password">Temporary password (optional)</Label>
+              <PasswordInput
+                id="create-password"
+                value={createPassword}
+                onChange={(event) => setCreatePassword(event.target.value)}
+                autoComplete="new-password"
+              />
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="create-org">Organization</Label>
+              <NativeSelect
+                id="create-org"
+                                value={createOrgId}
+                onChange={(event) => setCreateOrgId(event.target.value)}
+              >
+                <option value="">Create new organization</option>
+                {sortedOrgs.map((org) => (
+                  <option key={org.id} value={org.id}>
+                    {org.name}
+                  </option>
+                ))}
+              </NativeSelect>
+            </div>
+            <div className="grid gap-2">
+              <Label htmlFor="create-org-name">New organization name (optional)</Label>
+              <Input
+                id="create-org-name"
+                type="text"
+                placeholder="Organization name"
+                value={createOrgName}
+                onChange={(event) => setCreateOrgName(event.target.value)}
+                autoComplete="off"
+              />
+            </div>
+            <DialogFooter className="gap-2 sm:gap-2">
+              <Button variant="outline" onClick={() => setCreateOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" disabled={busy === "create-trainer" || !createEmail}>
+                {busy === "create-trainer" ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
+                {busy === "create-trainer" ? "Creating..." : "Create trainer"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Edit account */}
+      <Dialog open={editTrainer !== null} onOpenChange={(open) => !open && setEditFor(null)}>
+        <DialogContent>
+          {editTrainer ? (
+            <form
+              className="grid gap-4"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const outcome = await handleUpdateUser(editTrainer.user_id);
+                if (outcome === "ok") setEditFor(null);
+                else if (outcome === "skipped") setDialogHint("Enter a new email or a new password.");
               }}
             >
-              <h2 style={{ margin: 0, fontSize: "1.5rem" }}>Create Trainer</h2>
-              <p style={{ margin: "0.5rem 0 1.2rem", opacity: 0.7 }}>
-                Invite a trainer account and automatically create an organization.
-              </p>
-              <div style={{ display: "grid", gap: "0.8rem", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))" }}>
-                <input
+              <DialogHeader>
+                <DialogTitle>Edit account</DialogTitle>
+                <DialogDescription className="break-all">{editTrainer.email}</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-2">
+                <Label htmlFor="edit-email">New email</Label>
+                <Input
+                  id="edit-email"
                   type="email"
-                  placeholder="trainer@company.com"
-                  value={createEmail}
-                  onChange={(event) => setCreateEmail(event.target.value)}
-                  style={inputStyle}
+                  placeholder="Update email"
+                  value={trainerEdits[editTrainer.user_id]?.email || ""}
+                  onChange={(event) => updateTrainerEdit(editTrainer.user_id, "email", event.target.value)}
+                  autoComplete="off"
                 />
-                <div style={{ display: "flex", gap: "0.6rem", alignItems: "center" }}>
-                  <input
-                    type={showCreatePassword ? "text" : "password"}
-                    placeholder="Temporary password (optional)"
-                    value={createPassword}
-                    onChange={(event) => setCreatePassword(event.target.value)}
-                    style={{ ...inputStyle, flex: 1 }}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setShowCreatePassword((prev) => !prev)}
-                    style={{
-                      padding: "0.6rem 0.75rem",
-                      borderRadius: "10px",
-                      border: "1px solid rgba(148, 163, 184, 0.3)",
-                      background: "rgba(15, 23, 42, 0.6)",
-                      color: "#e2e8f0",
-                      cursor: "pointer",
-                    }}
-                  >
-                    {showCreatePassword ? "Hide" : "Show"}
-                  </button>
-                </div>
-                <select
-                  value={createOrgId}
-                  onChange={(event) => setCreateOrgId(event.target.value)}
-                  style={inputStyle}
+              </div>
+              <div className="grid gap-2">
+                <Label htmlFor="edit-password">Reset password</Label>
+                <PasswordInput
+                  id="edit-password"
+                  placeholder="New password"
+                  value={trainerEdits[editTrainer.user_id]?.password || ""}
+                  onChange={(event) => updateTrainerEdit(editTrainer.user_id, "password", event.target.value)}
+                  autoComplete="new-password"
+                />
+              </div>
+              {dialogHint ? (
+                <p role="alert" className="text-base text-warning-fg">
+                  {dialogHint}
+                </p>
+              ) : null}
+              <DialogFooter className="gap-2 sm:gap-2">
+                <Button variant="outline" onClick={() => setEditFor(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy === `update-user-${editTrainer.user_id}`}>
+                  {busy === `update-user-${editTrainer.user_id}` ? (
+                    <Loader2 className="animate-spin" aria-hidden="true" />
+                  ) : null}
+                  Update account
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : null}
+        </DialogContent>
+      </Dialog>
+
+      {/* Move org */}
+      <Dialog open={moveTrainer !== null} onOpenChange={(open) => !open && setMoveFor(null)}>
+        <DialogContent>
+          {moveTrainer ? (
+            <form
+              className="grid gap-4"
+              onSubmit={async (event) => {
+                event.preventDefault();
+                const outcome = await handleMoveTrainer(moveTrainer.user_id);
+                if (outcome === "ok") setMoveFor(null);
+                else if (outcome === "skipped") setDialogHint("Choose an organization first.");
+              }}
+            >
+              <DialogHeader>
+                <DialogTitle>Move to another organization</DialogTitle>
+                <DialogDescription className="break-all">{moveTrainer.email}</DialogDescription>
+              </DialogHeader>
+              <div className="grid gap-2">
+                <Label htmlFor="move-org">Organization</Label>
+                <NativeSelect
+                  id="move-org"
+                                    value={trainerEdits[moveTrainer.user_id]?.orgId || moveTrainer.organization_id}
+                  onChange={(event) => updateTrainerEdit(moveTrainer.user_id, "orgId", event.target.value)}
                 >
-                  <option value="">Create new organization</option>
                   {sortedOrgs.map((org) => (
                     <option key={org.id} value={org.id}>
                       {org.name}
                     </option>
                   ))}
-                </select>
-                <input
-                  type="text"
-                  placeholder="Organization name (optional)"
-                  value={createOrgName}
-                  onChange={(event) => setCreateOrgName(event.target.value)}
-                  style={inputStyle}
-                />
-                <button
-                  onClick={handleCreateTrainer}
-                  disabled={busy === "create-trainer" || !createEmail}
-                  style={primaryButtonStyle(busy === "create-trainer" || !createEmail)}
-                >
-                  {busy === "create-trainer" ? "Creating..." : "Create Trainer"}
-                </button>
+                </NativeSelect>
               </div>
-            </section>
+              {dialogHint ? (
+                <p role="alert" className="text-base text-warning-fg">
+                  {dialogHint}
+                </p>
+              ) : null}
+              <DialogFooter className="gap-2 sm:gap-2">
+                <Button variant="outline" onClick={() => setMoveFor(null)}>
+                  Cancel
+                </Button>
+                <Button type="submit" disabled={busy === `move-trainer-${moveTrainer.user_id}`}>
+                  {busy === `move-trainer-${moveTrainer.user_id}` ? (
+                    <Loader2 className="animate-spin" aria-hidden="true" />
+                  ) : null}
+                  Move org
+                </Button>
+              </DialogFooter>
+            </form>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
-            <section
-              style={{
-                padding: "1.8rem",
-                borderRadius: "18px",
-                background: "rgba(15, 23, 42, 0.85)",
-                border: "1px solid rgba(148, 163, 184, 0.15)",
-              }}
-            >
-              <h2 style={{ margin: 0, fontSize: "1.5rem" }}>Organizations</h2>
-              <p style={{ margin: "0.5rem 0 1.2rem", opacity: 0.7 }}>
-                Add or rename organizations, or remove them completely.
-              </p>
-              <div style={{ display: "grid", gap: "0.8rem", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", marginBottom: "1.2rem" }}>
-                <input
-                  type="text"
-                  placeholder="New organization name"
-                  value={createOrgOnly}
-                  onChange={(event) => setCreateOrgOnly(event.target.value)}
-                  style={inputStyle}
-                />
-                <button
-                  onClick={handleCreateOrg}
-                  disabled={busy === "create-org" || !createOrgOnly}
-                  style={primaryButtonStyle(busy === "create-org" || !createOrgOnly)}
-                >
-                  {busy === "create-org" ? "Creating..." : "Create Organization"}
-                </button>
-              </div>
-              <div style={{ display: "grid", gap: "1rem" }}>
-                {sortedOrgs.map((org) => (
-                  <div
-                    key={org.id}
-                    style={{
-                      padding: "1rem",
-                      borderRadius: "14px",
-                      background: "rgba(2, 6, 23, 0.5)",
-                      border: "1px solid rgba(148, 163, 184, 0.12)",
-                      display: "grid",
-                      gap: "0.75rem",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-                      alignItems: "center",
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: "0.85rem", opacity: 0.6 }}>Organization</div>
-                      <div style={{ fontSize: "1.1rem" }}>{org.name}</div>
-                    </div>
-                    <input
-                      type="text"
-                      placeholder="Rename organization"
-                      value={orgEdits[org.id]?.name || ""}
-                      onChange={(event) => updateOrgEdit(org.id, event.target.value)}
-                      style={inputStyle}
-                    />
-                    <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
-                      <button
-                        onClick={() => handleRenameOrg(org.id)}
-                        disabled={busy === `rename-org-${org.id}` || !orgEdits[org.id]?.name}
-                        style={secondaryButtonStyle(busy === `rename-org-${org.id}` || !orgEdits[org.id]?.name)}
-                      >
-                        Rename
-                      </button>
-                      <button
-                        onClick={() => handleDeleteOrg(org.id)}
-                        disabled={busy === `delete-org-${org.id}`}
-                        style={dangerButtonStyle(busy === `delete-org-${org.id}`)}
-                      >
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                {sortedOrgs.length === 0 && <div style={{ opacity: 0.7 }}>No organizations yet.</div>}
-              </div>
-            </section>
-
-            <section
-              style={{
-                padding: "1.8rem",
-                borderRadius: "18px",
-                background: "rgba(15, 23, 42, 0.85)",
-                border: "1px solid rgba(148, 163, 184, 0.15)",
-              }}
-            >
-              <h2 style={{ margin: 0, fontSize: "1.5rem" }}>Trainer Management</h2>
-              <p style={{ margin: "0.5rem 0 1.2rem", opacity: 0.7 }}>
-                Update trainer accounts, move them to another org, or disable access.
-              </p>
-              <div style={{ display: "grid", gap: "1.2rem" }}>
-                {trainers.map((trainer) => (
-                  <div
-                    key={trainer.user_id}
-                    style={{
-                      padding: "1rem",
-                      borderRadius: "14px",
-                      background: "rgba(2, 6, 23, 0.5)",
-                      border: "1px solid rgba(148, 163, 184, 0.12)",
-                      display: "grid",
-                      gap: "0.75rem",
-                      gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))",
-                      alignItems: "center",
-                    }}
-                  >
-                    <div>
-                      <div style={{ fontSize: "0.85rem", opacity: 0.6 }}>Trainer</div>
-                      <div style={{ fontSize: "1rem" }}>{trainer.email}</div>
-                      <div style={{ fontSize: "0.8rem", opacity: 0.5 }}>{trainer.organization_name}</div>
-                    </div>
-                    <input
-                      type="email"
-                      placeholder="Update email"
-                      value={trainerEdits[trainer.user_id]?.email || ""}
-                      onChange={(event) => updateTrainerEdit(trainer.user_id, "email", event.target.value)}
-                      style={inputStyle}
-                    />
-                    <input
-                      type="password"
-                      placeholder="Reset password"
-                      value={trainerEdits[trainer.user_id]?.password || ""}
-                      onChange={(event) => updateTrainerEdit(trainer.user_id, "password", event.target.value)}
-                      style={inputStyle}
-                    />
-                    <select
-                      value={trainerEdits[trainer.user_id]?.orgId || trainer.organization_id}
-                      onChange={(event) => updateTrainerEdit(trainer.user_id, "orgId", event.target.value)}
-                      style={inputStyle}
-                    >
-                      {sortedOrgs.map((org) => (
-                        <option key={org.id} value={org.id}>
-                          {org.name}
-                        </option>
-                      ))}
-                    </select>
-                    <div style={{ display: "flex", gap: "0.6rem", flexWrap: "wrap" }}>
-                      <button
-                        onClick={() => handleUpdateUser(trainer.user_id)}
-                        disabled={busy === `update-user-${trainer.user_id}`}
-                        style={secondaryButtonStyle(busy === `update-user-${trainer.user_id}`)}
-                      >
-                        Update Account
-                      </button>
-                      <button
-                        onClick={() => handleMoveTrainer(trainer.user_id)}
-                        disabled={busy === `move-trainer-${trainer.user_id}`}
-                        style={secondaryButtonStyle(busy === `move-trainer-${trainer.user_id}`)}
-                      >
-                        Move Org
-                      </button>
-                      <button
-                        onClick={() => handleDisableUser(trainer.user_id, false)}
-                        disabled={busy === `disable-${trainer.user_id}`}
-                        style={dangerButtonStyle(busy === `disable-${trainer.user_id}`)}
-                      >
-                        Disable
-                      </button>
-                      <button
-                        onClick={() => handleDisableUser(trainer.user_id, true)}
-                        disabled={busy === `enable-${trainer.user_id}`}
-                        style={ghostButtonStyle(busy === `enable-${trainer.user_id}`)}
-                      >
-                        Enable
-                      </button>
-                      <button
-                        onClick={() => handleRemoveTrainer(trainer.user_id)}
-                        disabled={busy === `remove-trainer-${trainer.user_id}`}
-                        style={dangerButtonStyle(busy === `remove-trainer-${trainer.user_id}`)}
-                      >
-                        Remove Trainer
-                      </button>
-                    </div>
-                  </div>
-                ))}
-                {trainers.length === 0 && <div style={{ opacity: 0.7 }}>No trainers yet.</div>}
-              </div>
-            </section>
-          </div>
-        )}
-      </section>
-    </main>
+      {confirmState && confirmCfg ? (
+        <ConfirmDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setConfirmState(null);
+          }}
+          title={confirmCfg.title}
+          description={confirmCfg.description}
+          confirmLabel={confirmCfg.confirmLabel}
+          tone="danger"
+          loading={busy === confirmCfg.loadingKey}
+          onConfirm={async () => {
+            await confirmCfg.run();
+          }}
+        />
+      ) : null}
+    </AppShell>
   );
-}
-
-const inputStyle: React.CSSProperties = {
-  padding: "0.65rem 0.75rem",
-  borderRadius: "10px",
-  border: "1px solid rgba(148, 163, 184, 0.3)",
-  background: "rgba(15, 23, 42, 0.6)",
-  color: "#e2e8f0",
-};
-
-function primaryButtonStyle(disabled: boolean): React.CSSProperties {
-  return {
-    padding: "0.75rem 1.1rem",
-    borderRadius: "12px",
-    border: "none",
-    background: disabled ? "#334155" : "#22c55e",
-    color: "#f8fafc",
-    fontWeight: 600,
-    cursor: disabled ? "not-allowed" : "pointer",
-  };
-}
-
-function secondaryButtonStyle(disabled: boolean): React.CSSProperties {
-  return {
-    padding: "0.65rem 1rem",
-    borderRadius: "10px",
-    border: "1px solid rgba(148, 163, 184, 0.3)",
-    background: disabled ? "rgba(51, 65, 85, 0.7)" : "rgba(30, 41, 59, 0.85)",
-    color: "#e2e8f0",
-    cursor: disabled ? "not-allowed" : "pointer",
-  };
-}
-
-function dangerButtonStyle(disabled: boolean): React.CSSProperties {
-  return {
-    padding: "0.65rem 1rem",
-    borderRadius: "10px",
-    border: "1px solid rgba(248, 113, 113, 0.5)",
-    background: disabled ? "rgba(71, 85, 105, 0.8)" : "rgba(127, 29, 29, 0.8)",
-    color: "#fecaca",
-    cursor: disabled ? "not-allowed" : "pointer",
-  };
-}
-
-function ghostButtonStyle(disabled: boolean): React.CSSProperties {
-  return {
-    padding: "0.65rem 1rem",
-    borderRadius: "10px",
-    border: "1px solid rgba(56, 189, 248, 0.4)",
-    background: disabled ? "rgba(51, 65, 85, 0.7)" : "rgba(12, 74, 110, 0.7)",
-    color: "#bae6fd",
-    cursor: disabled ? "not-allowed" : "pointer",
-  };
 }

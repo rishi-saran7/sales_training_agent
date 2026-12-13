@@ -3,7 +3,13 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { Loader2, MailCheck } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
+import { AuthLayout } from "@/components/auth/AuthLayout";
+import { PasswordInput } from "@/components/auth/PasswordInput";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 
 export default function SignupPage() {
   const router = useRouter();
@@ -11,13 +17,14 @@ export default function SignupPage() {
   const [password, setPassword] = useState<string>("");
   const [error, setError] = useState<string>("");
   const [loading, setLoading] = useState<boolean>(false);
+  const [confirmEmail, setConfirmEmail] = useState<boolean>(false);
 
   async function handleSignup(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError("");
     setLoading(true);
 
-    const { error: signUpError } = await supabase.auth.signUp({
+    const { data, error: signUpError } = await supabase.auth.signUp({
       email,
       password,
     });
@@ -28,92 +35,86 @@ export default function SignupPage() {
       return;
     }
 
+    // A user without a session means email confirmation is required: show that state (UI only).
+    if (data?.user && !data.session) {
+      setLoading(false);
+      setConfirmEmail(true);
+      return;
+    }
+
     router.push("/");
   }
 
+  if (confirmEmail) {
+    return (
+      <AuthLayout title="Check your email" subtitle="One more step to activate your account.">
+        <div role="status" className="space-y-4 rounded-2xl border border-border bg-card p-5">
+          <span className="flex h-11 w-11 items-center justify-center rounded-full bg-primary-soft text-primary">
+            <MailCheck className="h-5 w-5" aria-hidden="true" />
+          </span>
+          <p className="text-lg text-foreground md:text-base">
+            Check your email to confirm your account. We sent a link to{" "}
+            <span className="break-all font-semibold">{email}</span>. Once confirmed, you can log in.
+          </p>
+          <Link href="/login" className={buttonVariants({ size: "lg" }) + " w-full"}>
+            Go to log in
+          </Link>
+        </div>
+      </AuthLayout>
+    );
+  }
+
   return (
-    <main
-      data-legacy
-      style={{
-        minHeight: "100vh",
-        display: "flex",
-        alignItems: "center",
-        justifyContent: "center",
-        background: "linear-gradient(135deg, #0b1220, #12203a)",
-        color: "#e2e8f0",
-        fontFamily: "'IBM Plex Sans', system-ui, -apple-system, sans-serif",
-      }}
+    <AuthLayout
+      title="Create account"
+      subtitle="Start tracking your sales coaching sessions."
+      footer={
+        <p>
+          Already have an account?{" "}
+          <Link href="/login" className="font-semibold text-primary underline-offset-4 hover:underline">
+            Log in
+          </Link>
+        </p>
+      }
     >
-      <form
-        onSubmit={handleSignup}
-        style={{
-          width: "100%",
-          maxWidth: "420px",
-          padding: "2.5rem",
-          borderRadius: "18px",
-          background: "rgba(15, 23, 42, 0.85)",
-          border: "1px solid rgba(148, 163, 184, 0.2)",
-          display: "grid",
-          gap: "1rem",
-        }}
-      >
-        <h1 style={{ margin: 0, fontSize: "2rem" }}>Create Account</h1>
-        <p style={{ margin: 0, opacity: 0.75 }}>Start tracking your sales coaching sessions.</p>
-        <label style={{ display: "grid", gap: "0.4rem" }}>
-          <span style={{ fontSize: "0.85rem", opacity: 0.8 }}>Email</span>
-          <input
+      <form onSubmit={handleSignup} className="grid gap-4">
+        <div className="grid gap-2">
+          <Label htmlFor="signup-email">Email</Label>
+          <Input
+            id="signup-email"
             type="email"
+            autoComplete="email"
             value={email}
             onChange={(event) => setEmail(event.target.value)}
             required
-            style={{
-              padding: "0.65rem 0.75rem",
-              borderRadius: "10px",
-              border: "1px solid rgba(148, 163, 184, 0.3)",
-              background: "rgba(15, 23, 42, 0.6)",
-              color: "#e2e8f0",
-            }}
           />
-        </label>
-        <label style={{ display: "grid", gap: "0.4rem" }}>
-          <span style={{ fontSize: "0.85rem", opacity: 0.8 }}>Password</span>
-          <input
-            type="password"
+        </div>
+        <div className="grid gap-2">
+          <Label htmlFor="signup-password">Password</Label>
+          <PasswordInput
+            id="signup-password"
+            autoComplete="new-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
             required
-            style={{
-              padding: "0.65rem 0.75rem",
-              borderRadius: "10px",
-              border: "1px solid rgba(148, 163, 184, 0.3)",
-              background: "rgba(15, 23, 42, 0.6)",
-              color: "#e2e8f0",
-            }}
           />
-        </label>
-        {error && <p style={{ margin: 0, color: "#fca5a5" }}>{error}</p>}
-        <button
-          type="submit"
-          disabled={loading}
-          style={{
-            padding: "0.75rem",
-            borderRadius: "12px",
-            border: "none",
-            background: loading ? "#475569" : "#22c55e",
-            color: "#f8fafc",
-            fontWeight: 600,
-            cursor: loading ? "not-allowed" : "pointer",
-          }}
-        >
-          {loading ? "Creating..." : "Sign Up"}
-        </button>
-        <p style={{ margin: 0, fontSize: "0.85rem", opacity: 0.8 }}>
-          Already have an account? <Link href="/login">Log in</Link>
-        </p>
-        <p style={{ margin: 0, fontSize: "0.75rem", opacity: 0.7 }}>
-          New accounts start as trainees. Your admin will assign you to a trainer.
+        </div>
+        {error && (
+          <p
+            role="alert"
+            className="rounded-lg border border-danger-line bg-danger-soft px-3 py-2.5 text-base text-danger-fg"
+          >
+            {error}
+          </p>
+        )}
+        <Button type="submit" size="lg" disabled={loading} className="w-full">
+          {loading ? <Loader2 className="animate-spin" aria-hidden="true" /> : null}
+          {loading ? "Creating account..." : "Sign up"}
+        </Button>
+        <p className="text-base text-text-secondary">
+          New accounts start as trainees — your admin assigns you to a trainer.
         </p>
       </form>
-    </main>
+    </AuthLayout>
   );
 }
