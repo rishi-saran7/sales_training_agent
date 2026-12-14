@@ -1,127 +1,37 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import type { MutableRefObject } from "react";
-import { useRouter } from "next/navigation";
 
 import { API_BASE } from "@/lib/api";
-import { supabase } from "@/lib/supabaseClient";
 
 export interface UseCallAuthParams {
-  authTokenRef: MutableRefObject<string>;
+  /** Latest access token (from the route gate's session; never empty here). */
+  authToken: string;
   /** Pushes the token over the WebSocket (no-op unless the socket is OPEN). */
   sendAuthToken: (token: string) => void;
 }
 
 /**
- * The call page's own auth / role-redirect / trainer-info effects, moved verbatim from app/page.tsx
- * (the page has not been migrated to `useAuthSession` yet — that belongs to Part B).
+ * Call-page identity extras. The session and the role are resolved (and redirects handled) by the route gate
+ * before the call screen mounts, so this only (1) forwards every token the gate delivers to the socket, as the
+ * old per-page `getSession` / `onAuthStateChange` effects did, and (2) loads the trainer / organisation shown
+ * in the sidebar.
  */
-export function useCallAuth({ authTokenRef, sendAuthToken }: UseCallAuthParams) {
-  const router = useRouter();
-  const [authLoading, setAuthLoading] = useState<boolean>(true);
-  const [roleChecking, setRoleChecking] = useState<boolean>(true);
-  const [authToken, setAuthToken] = useState<string>("");
-  const [authEmail, setAuthEmail] = useState<string>("");
+export function useCallAuth({ authToken, sendAuthToken }: UseCallAuthParams) {
   const [trainerEmail, setTrainerEmail] = useState<string>("");
   const [organizationName, setOrganizationName] = useState<string>("");
 
   useEffect(() => {
-    let active = true;
-
-    async function redirectIfRole() {
-      if (authLoading) return;
-      if (!authToken) {
-        if (active) setRoleChecking(false);
-        return;
-      }
-
-      try {
-        const adminResponse = await fetch(`${API_BASE}/api/admin/me`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-        if (active && adminResponse.ok) {
-          router.replace("/admin");
-          return;
-        }
-
-        const orgResponse = await fetch(`${API_BASE}/api/org/me`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
-        if (active && orgResponse.ok) {
-          const payload = await orgResponse.json();
-          if (payload?.role === "trainer") {
-            router.replace("/analytics");
-            return;
-          }
-        }
-      } catch (err) {
-        console.error("Failed to check role status", err);
-      } finally {
-        if (active) setRoleChecking(false);
-      }
-    }
-
-    redirectIfRole();
-
-    return () => {
-      active = false;
-    };
-  }, [authLoading, authToken, router]);
-
-  useEffect(() => {
-    let active = true;
-
-    supabase.auth.getSession().then(({ data }) => {
-      if (!active) return;
-      const session = data.session;
-      if (!session) {
-        setAuthLoading(false);
-        setAuthToken("");
-        setTrainerEmail("");
-        setOrganizationName("");
-        router.push("/login");
-        return;
-      }
-      authTokenRef.current = session.access_token;
-      setAuthToken(session.access_token);
-      setAuthEmail(session.user.email || "");
-      setTrainerEmail("");
-      setOrganizationName("");
-      sendAuthToken(session.access_token);
-      setAuthLoading(false);
-    });
-
-    const { data: authListener } = supabase.auth.onAuthStateChange((_event, session) => {
-      if (!session) {
-        authTokenRef.current = "";
-        setAuthToken("");
-        setTrainerEmail("");
-        setOrganizationName("");
-        setAuthLoading(false);
-        router.push("/login");
-        return;
-      }
-      authTokenRef.current = session.access_token;
-      setAuthToken(session.access_token);
-      setAuthEmail(session.user.email || "");
-      setTrainerEmail("");
-      setOrganizationName("");
-      sendAuthToken(session.access_token);
-      setAuthLoading(false);
-    });
-
-    return () => {
-      active = false;
-      authListener?.subscription.unsubscribe();
-    };
-  }, [router]);
+    sendAuthToken(authToken);
+    // sendAuthToken only reads the (stable) socket ref.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [authToken]);
 
   useEffect(() => {
     let active = true;
 
     async function loadTrainerInfo() {
-      if (authLoading || !authToken) return;
+      if (!authToken) return;
       try {
         const response = await fetch(`${API_BASE}/api/org/trainer`, {
           headers: { Authorization: `Bearer ${authToken}` },
@@ -142,7 +52,7 @@ export function useCallAuth({ authTokenRef, sendAuthToken }: UseCallAuthParams) 
     return () => {
       active = false;
     };
-  }, [authLoading, authToken]);
+  }, [authToken]);
 
-  return { authLoading, roleChecking, authToken, authEmail, trainerEmail, organizationName };
+  return { trainerEmail, organizationName };
 }

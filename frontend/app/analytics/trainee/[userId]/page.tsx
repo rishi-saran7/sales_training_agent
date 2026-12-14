@@ -11,24 +11,23 @@ import { ErrorState } from "@/components/feedback/ErrorState";
 import { TableRowsSkeleton } from "@/components/feedback/Skeletons";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
+import { RouteGate } from "@/components/layout/RouteGate";
+import type { GateSession } from "@/components/layout/RouteGate";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { useToast } from "@/hooks/use-toast";
-import { useAuthSession } from "@/hooks/useAuthSession";
-import { useRole } from "@/hooks/useRole";
 import { skillBreakdown } from "@/lib/radar";
 import type { SessionRow, TraineeAnalytics } from "@/lib/types";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
-export default function TraineeAnalyticsPage() {
-  const router = useRouter();
+function TraineeAnalyticsContent({ session }: { session: GateSession }) {
   const params = useParams<{ userId: string }>();
   const traineeId = params?.userId || "";
   const { toast } = useToast();
 
-  const { authToken, authEmail } = useAuthSession();
-  const { role, organizationName, loading: roleLoading } = useRole(authToken);
+  // The route gate only renders this for an authenticated trainer.
+  const { authToken, authEmail, role, organizationName } = session;
 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
@@ -38,12 +37,6 @@ export default function TraineeAnalyticsPage() {
   const [sessionsError, setSessionsError] = useState<string>("");
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [reloadKey, setReloadKey] = useState<number>(0);
-
-  // Trainer-only page: everyone else goes back to /analytics (the backend still answers 403 to non-trainers).
-  useEffect(() => {
-    if (!authToken || roleLoading) return;
-    if (role !== "trainer") router.push("/analytics");
-  }, [authToken, role, roleLoading, router]);
 
   useEffect(() => {
     if (!authToken || !traineeId || role !== "trainer") return;
@@ -160,7 +153,6 @@ export default function TraineeAnalyticsPage() {
 
   const summary = analytics?.summary;
   const hasData = summary && summary.totalSessions > 0;
-  const checkingAccess = roleLoading || role !== "trainer";
 
   return (
     <AppShell role={role} email={authEmail} organizationName={organizationName} authToken={authToken}>
@@ -175,7 +167,7 @@ export default function TraineeAnalyticsPage() {
           }
         />
 
-        {checkingAccess || loading ? (
+        {loading ? (
           <AnalyticsDashboardSkeleton />
         ) : error ? (
           <ErrorState
@@ -209,7 +201,7 @@ export default function TraineeAnalyticsPage() {
               <CardDescription>Every completed call for this trainee.</CardDescription>
             </CardHeader>
             <CardContent>
-              {checkingAccess || sessionLoading ? (
+              {sessionLoading ? (
                 <div role="status" aria-label="Loading sessions">
                   <TableRowsSkeleton rows={4} columns={5} />
                 </div>
@@ -237,5 +229,14 @@ export default function TraineeAnalyticsPage() {
         </section>
       </div>
     </AppShell>
+  );
+}
+
+/** Trainer-only page: everyone else goes back to /analytics (the backend still answers 403 to non-trainers). */
+export default function TraineeAnalyticsPage() {
+  return (
+    <RouteGate allow={["trainer"]} redirects={{ admin: "/analytics", trainee: "/analytics" }}>
+      {(session) => <TraineeAnalyticsContent session={session} />}
+    </RouteGate>
   );
 }

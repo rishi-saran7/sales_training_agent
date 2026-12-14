@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
 import { useRouter } from "next/navigation";
 
@@ -25,13 +25,14 @@ export function usePastSessions({ authTokenRef }: UsePastSessionsParams) {
 
   async function loadPastSessions() {
     if (sessionsLoading) return;
-    setSessionsLoading(true);
-    setSessionsError("");
-
+    // PHASE5B: without a token there is nothing to load. Show the (empty) list instead of leaving the
+    // loading state stuck; the route gate is what sends a signed-out user to /login.
     if (!authTokenRef.current) {
-      router.push("/login");
+      setSessionsVisible(true);
       return;
     }
+    setSessionsLoading(true);
+    setSessionsError("");
 
     try {
       const response = await fetch(`${API_BASE}/api/sessions`, {
@@ -53,6 +54,12 @@ export function usePastSessions({ authTokenRef }: UsePastSessionsParams) {
       setSessionsLoading(false);
     }
   }
+
+  // The "Recent sessions" card loads the list as soon as the call screen mounts.
+  useEffect(() => {
+    void loadPastSessions();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function fetchLatestSessionId() {
     if (!authTokenRef.current) return;

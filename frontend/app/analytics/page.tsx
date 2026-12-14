@@ -15,14 +15,14 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { ErrorState } from "@/components/feedback/ErrorState";
 import { CardSkeleton, StatSkeleton, TableRowsSkeleton } from "@/components/feedback/Skeletons";
 import { AppShell } from "@/components/layout/AppShell";
+import { RouteGate } from "@/components/layout/RouteGate";
+import type { GateSession } from "@/components/layout/RouteGate";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { useToast } from "@/hooks/use-toast";
-import { useAuthSession } from "@/hooks/useAuthSession";
-import { useRole } from "@/hooks/useRole";
 import { skillBreakdown } from "@/lib/radar";
 import type {
   AnalyticsResponse,
@@ -41,10 +41,10 @@ const EMPTY_SCENARIO_FORM: ScenarioForm = {
   persona_objections: "", persona_goal: "", assigned_to: "",
 };
 
-export default function AnalyticsPage() {
+function AnalyticsContent({ session }: { session: GateSession }) {
   const { toast } = useToast();
-  const { authToken, authEmail } = useAuthSession();
-  const { role, organizationName, loading: roleLoading, refetch: refetchRole } = useRole(authToken);
+  // The route gate only renders this for an authenticated trainee or trainer.
+  const { authToken, authEmail, role, organizationName } = session;
 
   const [data, setData] = useState<AnalyticsResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
@@ -82,7 +82,7 @@ export default function AnalyticsPage() {
   const [showComplaintModal, setShowComplaintModal] = useState(false);
 
   useEffect(() => {
-    if (!authToken || roleLoading) return;
+    if (!authToken) return;
     let active = true;
 
     async function fetchAnalytics() {
@@ -90,10 +90,6 @@ export default function AnalyticsPage() {
       setError("");
 
       try {
-        if (role === "unknown") {
-          // The role lookup failed (useRole stays "unknown"); same message the page showed when /api/org/me failed.
-          throw new Error("Org lookup failed");
-        }
         if (role === "trainer") {
           await Promise.all([
             loadTeamData(authToken),
@@ -142,7 +138,7 @@ export default function AnalyticsPage() {
     };
     // loadTeamData / loadCustomScenarios / loadTraineeList only use the passed token and setters.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [authToken, role, roleLoading, reloadKey]);
+  }, [authToken, role, reloadKey]);
 
   // The sidebar links to /analytics#scenarios, but the section only exists once the trainer data loaded.
   useEffect(() => {
@@ -154,7 +150,6 @@ export default function AnalyticsPage() {
 
   function retry() {
     setError("");
-    if (role === "unknown") refetchRole();
     setReloadKey((key) => key + 1);
   }
 
@@ -448,7 +443,7 @@ export default function AnalyticsPage() {
   const hasData = summary && summary.totalSessions > 0;
   const previewOutOfDate = polishedPrompt !== "" && JSON.stringify(scenarioForm) !== polishedSnapshot;
   const isTrainer = role === "trainer";
-  const showSkeleton = (roleLoading || loading) && !loadedOnce.current;
+  const showSkeleton = loading && !loadedOnce.current;
   const deleteTarget = customScenarios.find((scenario) => scenario.id === deleteConfirmId);
 
   const reportButton = (
@@ -486,7 +481,7 @@ export default function AnalyticsPage() {
             eyebrow="Performance analytics"
             title="Trainee Performance Dashboard"
             description="Track call quality and coaching outcomes over time."
-            actions={role === "unknown" ? undefined : reportButton}
+            actions={reportButton}
           />
         )}
 
@@ -740,5 +735,14 @@ export default function AnalyticsPage() {
         }}
       />
     </AppShell>
+  );
+}
+
+/** Trainee and trainer only; an admin is sent to their console. */
+export default function AnalyticsPage() {
+  return (
+    <RouteGate allow={["trainee", "trainer"]} redirects={{ admin: "/admin" }}>
+      {(session) => <AnalyticsContent session={session} />}
+    </RouteGate>
   );
 }

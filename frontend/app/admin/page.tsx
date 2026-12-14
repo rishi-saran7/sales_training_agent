@@ -10,6 +10,8 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { ErrorState } from "@/components/feedback/ErrorState";
 import { CardSkeleton, TableRowsSkeleton } from "@/components/feedback/Skeletons";
 import { AppShell } from "@/components/layout/AppShell";
+import { RouteGate } from "@/components/layout/RouteGate";
+import type { GateSession } from "@/components/layout/RouteGate";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -27,8 +29,6 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
-import { useAuthSession } from "@/hooks/useAuthSession";
-import { useRole } from "@/hooks/useRole";
 import type { OrgRow, TrainerRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -46,11 +46,10 @@ type ConfirmState =
   | { kind: "disable" | "enable"; id: string; email: string }
   | { kind: "delete-org"; id: string; name: string };
 
-export default function AdminPage() {
-  const router = useRouter();
+function AdminPageContent({ session }: { session: GateSession }) {
   const { toast } = useToast();
-  const { authToken, authEmail } = useAuthSession();
-  const { role, organizationName, loading: roleLoading } = useRole(authToken);
+  // The route gate only renders this for an authenticated admin.
+  const { authToken, authEmail, role, organizationName } = session;
 
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<string>("");
@@ -75,14 +74,6 @@ export default function AdminPage() {
   // The API does not report whether an account is disabled; track what we have done this session.
   const [accountStatus, setAccountStatus] = useState<Record<string, "active" | "disabled">>({});
   const loadedOnce = useRef<boolean>(false);
-
-  // Non-admins are sent to /analytics (unchanged); no session is handled by useAuthSession (-> /login).
-  useEffect(() => {
-    if (roleLoading) return;
-    if (role !== "admin") {
-      router.push("/analytics");
-    }
-  }, [roleLoading, role, router]);
 
   useEffect(() => {
     if (!authToken || role !== "admin") return;
@@ -1027,5 +1018,14 @@ export default function AdminPage() {
         />
       ) : null}
     </AppShell>
+  );
+}
+
+/** Admin only: everyone else is sent to /analytics (unchanged); no session goes to /login. */
+export default function AdminPage() {
+  return (
+    <RouteGate allow={["admin"]} redirects={{ trainee: "/analytics", trainer: "/analytics" }}>
+      {(session) => <AdminPageContent session={session} />}
+    </RouteGate>
   );
 }

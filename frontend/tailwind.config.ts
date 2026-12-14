@@ -106,6 +106,16 @@ const config: Config = {
         popover: { DEFAULT: token("popover"), foreground: token("popover-foreground") },
         card: { DEFAULT: token("card"), foreground: token("card-foreground") },
       },
+      keyframes: {
+        // Decorative "mic is live" equaliser bars (call dock).
+        "mic-bar": {
+          "0%, 100%": { transform: "scaleY(0.3)" },
+          "50%": { transform: "scaleY(1)" },
+        },
+      },
+      animation: {
+        "mic-bar": "mic-bar 900ms ease-in-out infinite",
+      },
       fontFamily: {
         sans: ["var(--font-inter)", "system-ui", "-apple-system", "sans-serif"],
         grotesk: ["var(--font-grotesk)", "var(--font-inter)", "system-ui", "sans-serif"],

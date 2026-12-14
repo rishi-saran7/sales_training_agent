@@ -7,12 +7,15 @@ import { Loader2 } from "lucide-react";
 import { supabase } from "../../lib/supabaseClient";
 import { AuthLayout } from "@/components/auth/AuthLayout";
 import { PasswordInput } from "@/components/auth/PasswordInput";
+import { BrandLoader } from "@/components/layout/BrandLoader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { useRedirectIfSignedIn } from "@/hooks/useRedirectIfSignedIn";
 
 export default function LoginPage() {
   const router = useRouter();
+  const checkingSession = useRedirectIfSignedIn();
   const [email, setEmail] = useState<string>("");
   const [password, setPassword] = useState<string>("");
   const [error, setError] = useState<string>("");
@@ -36,6 +39,8 @@ export default function LoginPage() {
 
     router.push("/");
   }
+
+  if (checkingSession) return <BrandLoader label="Checking your session…" />;
 
   return (
     <AuthLayout

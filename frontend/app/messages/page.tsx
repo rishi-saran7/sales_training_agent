@@ -7,6 +7,8 @@ import { ChatBubble } from "@/components/call/ChatBubble";
 import { RoleBadge } from "@/components/data/RoleBadge";
 import { EmptyState } from "@/components/feedback/EmptyState";
 import { AppShell } from "@/components/layout/AppShell";
+import { RouteGate } from "@/components/layout/RouteGate";
+import type { GateSession } from "@/components/layout/RouteGate";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -14,8 +16,6 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { useAuthSession } from "@/hooks/useAuthSession";
-import { useRole } from "@/hooks/useRole";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -47,9 +47,9 @@ function dayLabel(iso: string): string {
   return d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
 }
 
-export default function MessagesPage() {
-  const { authToken, userId, authEmail: userEmail } = useAuthSession();
-  const { role, organizationName, loading: roleLoading } = useRole(authToken);
+function MessagesContent({ session }: { session: GateSession }) {
+  // The route gate only renders this for an authenticated user.
+  const { authToken, userId, authEmail: userEmail, role, organizationName } = session;
   const isAdmin = role === "admin";
 
   const [loading, setLoading] = useState(true);
@@ -306,7 +306,7 @@ export default function MessagesPage() {
   const newContacts = contacts.filter((c) => !existingOtherIds.has(c.user_id));
 
   const unreadTotal = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
-  const listLoading = loading || roleLoading;
+  const listLoading = loading;
 
   // Below 1024px the chat replaces the list; from 1024px both are always visible.
   const mobileShowsChat = activeConversation !== null && !showSidebar;
@@ -570,5 +570,14 @@ export default function MessagesPage() {
         </section>
       </div>
     </AppShell>
+  );
+}
+
+/** Messages are open to every role. */
+export default function MessagesPage() {
+  return (
+    <RouteGate allow={["admin", "trainer", "trainee"]} redirects={{}}>
+      {(session) => <MessagesContent session={session} />}
+    </RouteGate>
   );
 }

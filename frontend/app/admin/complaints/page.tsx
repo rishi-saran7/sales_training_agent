@@ -9,6 +9,8 @@ import { EmptyState } from "@/components/feedback/EmptyState";
 import { ErrorState } from "@/components/feedback/ErrorState";
 import { CardSkeleton } from "@/components/feedback/Skeletons";
 import { AppShell } from "@/components/layout/AppShell";
+import { RouteGate } from "@/components/layout/RouteGate";
+import type { GateSession } from "@/components/layout/RouteGate";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -23,9 +25,6 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { useAuthSession } from "@/hooks/useAuthSession";
-import { useRole } from "@/hooks/useRole";
-import { useRouter } from "next/navigation";
 import { formatStatus } from "@/lib/format";
 import { STATUS_OPTIONS } from "@/lib/types";
 import type { Complaint, OrgOption } from "@/lib/types";
@@ -44,8 +43,7 @@ function formatTimestamp(iso: string): string {
   return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
 }
 
-export default function AdminComplaintsPage() {
-  const router = useRouter();
+function AdminComplaintsContent({ session }: { session: GateSession }) {
   const { toast } = useToast();
 
   const [loading, setLoading] = useState(true);
@@ -66,16 +64,8 @@ export default function AdminComplaintsPage() {
   // Complaint id whose status is being changed from the menu.
   const [statusBusyId, setStatusBusyId] = useState<string | null>(null);
 
-  // Auth + admin check (same redirects as before: no session -> /login, not admin -> /).
-  const { authToken, authEmail } = useAuthSession();
-  const { role, organizationName, loading: roleLoading } = useRole(authToken);
-
-  useEffect(() => {
-    if (roleLoading) return;
-    if (role !== "admin") {
-      router.push("/");
-    }
-  }, [roleLoading, role, router]);
+  // The route gate only renders this for an authenticated admin.
+  const { authToken, authEmail, role, organizationName } = session;
 
   // Load orgs
   useEffect(() => {
@@ -440,5 +430,14 @@ export default function AdminComplaintsPage() {
         </div>
       </div>
     </AppShell>
+  );
+}
+
+/** Admin only (same redirects as before: no session -> /login, not admin -> their home). */
+export default function AdminComplaintsPage() {
+  return (
+    <RouteGate allow={["admin"]} redirects={{ trainee: "/", trainer: "/analytics" }}>
+      {(session) => <AdminComplaintsContent session={session} />}
+    </RouteGate>
   );
 }

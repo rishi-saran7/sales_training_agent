@@ -6,19 +6,18 @@ import { API_BASE } from "@/lib/api";
 import type { CustomScenarioItem } from "@/lib/types";
 
 export interface UseCustomScenariosParams {
-  authLoading: boolean;
   authToken: string;
 }
 
 /** Custom scenarios available to this trainee (GET /api/scenarios, failures are silent). Moved verbatim from app/page.tsx. */
-export function useCustomScenarios({ authLoading, authToken }: UseCustomScenariosParams) {
+export function useCustomScenarios({ authToken }: UseCustomScenariosParams) {
   const [customScenarios, setCustomScenarios] = useState<CustomScenarioItem[]>([]);
 
   useEffect(() => {
     let active = true;
 
     async function fetchCustomScenarios() {
-      if (authLoading || !authToken) return;
+      if (!authToken) return;
       try {
         const res = await fetch(`${API_BASE}/api/scenarios`, {
           headers: { Authorization: `Bearer ${authToken}` },
@@ -38,7 +37,7 @@ export function useCustomScenarios({ authLoading, authToken }: UseCustomScenario
     return () => {
       active = false;
     };
-  }, [authLoading, authToken]);
+  }, [authToken]);
 
   return { customScenarios };
 }

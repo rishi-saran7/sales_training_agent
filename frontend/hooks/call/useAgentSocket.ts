@@ -7,7 +7,6 @@ import type {
   ChatMessage,
   ConnectionStatus,
   FeedbackPayload,
-  MicStatus,
   SessionAudioMetrics,
   SessionConversationMetrics,
 } from "@/lib/types";
@@ -69,8 +68,8 @@ export interface UseAgentSocketParams {
     | "isPlayingRef"
   >;
   coachHintsEnabledRef: MutableRefObject<boolean>;
-  /** Only read by a console.log in AGENT_AUDIO_START; the dispatcher closure keeps the mount-time value (see 05). */
-  micStatus: MicStatus;
+  /** UI mirror of `reconnectAttemptRef` so the "Reload" button re-renders when the last attempt is reached. */
+  setReconnectAttempts: Dispatch<SetStateAction<number>>;
   setStatus: Dispatch<SetStateAction<ConnectionStatus>>;
   setErrorBanner: Dispatch<SetStateAction<string>>;
   setSuccessBanner: Dispatch<SetStateAction<string>>;
@@ -109,7 +108,7 @@ export interface UseAgentSocketParams {
 export function useAgentSocket({
   refs,
   coachHintsEnabledRef,
-  micStatus,
+  setReconnectAttempts,
   setStatus,
   setErrorBanner,
   setSuccessBanner,
@@ -169,6 +168,7 @@ export function useAgentSocket({
         setSuccessBanner("Connected to server");
         setTimeout(() => setSuccessBanner(""), 2000);
         reconnectAttemptRef.current = 0;
+        setReconnectAttempts(0);
         if (authTokenRef.current) {
           sendAuthToken(authTokenRef.current);
         }
@@ -254,9 +254,6 @@ export function useAgentSocket({
           bargeInEnableAtRef.current = Date.now() + BARGE_IN_GRACE_MS;
           audioQueueRef.current = [];
           console.log("Agent audio start received");
-          if (micStatus !== "recording") {
-            console.log("[barge-in] Mic idle; automatic barge-in requires mic recording");
-          }
           break;
         }
         case MESSAGE_TYPES.AGENT_AUDIO_CHUNK: {
@@ -387,6 +384,7 @@ export function useAgentSocket({
       }
       const delay = Math.min(BASE_RECONNECT_DELAY_MS * 2 ** attempt, 30000);
       reconnectAttemptRef.current = attempt + 1;
+      setReconnectAttempts(attempt + 1);
       setErrorBanner(`Connection lost — reconnecting in ${Math.round(delay / 1000)}s (attempt ${attempt + 1}/${MAX_RECONNECT_ATTEMPTS})...`);
       reconnectTimerRef.current = setTimeout(() => {
         if (!unmounted) connectWebSocket();
@@ -400,6 +398,17 @@ export function useAgentSocket({
       if (reconnectTimerRef.current) clearTimeout(reconnectTimerRef.current);
       // Ensure we stop any active recording when the component unmounts.
       stopRecording();
+      // PHASE5-FIX-3: also close the playback AudioContext (it was leaked on unmount before). Same pattern as
+      // PHASE5-FIX-1: the refs are stable, so reading them here is not a stale closure.
+      const playbackContext = audioContextRef.current;
+      if (playbackContext) {
+        // A running `playAudioQueue` loop must end instead of touching the closed context: empty the queue it drains.
+        audioQueueRef.current = [];
+        audioContextRef.current = null;
+        playbackContext.close().catch(() => {
+          /* already closed */
+        });
+      }
       socketRef.current?.close();
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import type { MutableRefObject } from "react";
 
 import type {
   ChatMessage,
@@ -14,12 +15,14 @@ import type {
 import { MESSAGE_TYPES } from "@/lib/wsMessages";
 
 import { SCENARIOS } from "./constants";
+
+/** If the backend never answers `call.end`, give the user their controls back after this long. */
+const FEEDBACK_TIMEOUT_MS = 90_000;
 import type { CallRefs, RecordingHandles } from "./types";
 import { useAgentPlayback } from "./useAgentPlayback";
 import { useAgentSocket, useSocketSenders } from "./useAgentSocket";
 import { useCallAuth } from "./useCallAuth";
 import { useCoachHint } from "./useCoachHint";
-import { useComplaint } from "./useComplaint";
 import { useCustomScenarios } from "./useCustomScenarios";
 import { useMicCapture } from "./useMicCapture";
 import { usePastSessions } from "./usePastSessions";
@@ -35,7 +38,14 @@ import { usePastSessions } from "./usePastSessions";
  *
  * Do NOT move this into a child component. Do NOT create the AudioContext / call getUserMedia outside a click handler.
  */
-export function useCallSession() {
+export interface CallSessionIdentity {
+  /** Latest access token, resolved by the route gate before the call screen mounts (never empty). */
+  authToken: string;
+  /** Always holds the latest token; read by the socket handlers. */
+  authTokenRef: MutableRefObject<string>;
+}
+
+export function useCallSession({ authToken, authTokenRef }: CallSessionIdentity) {
   // ── Shared state ───────────────────────────────────────────────────────────
   const [status, setStatus] = useState<ConnectionStatus>("connecting");
   const [latency, setLatency] = useState<number | null>(null);
@@ -58,6 +68,9 @@ export function useCallSession() {
   // ── Error / reconnection banner state ──────────────────────────────────────
   const [errorBanner, setErrorBanner] = useState<string>("");
   const [successBanner, setSuccessBanner] = useState<string>("");
+  // UI mirrors (Part B): reconnect attempts as state (the Reload button re-renders) and "feedback requested".
+  const [reconnectAttempts, setReconnectAttempts] = useState<number>(0);
+  const [generatingFeedback, setGeneratingFeedback] = useState<boolean>(false);
 
   // ── Refs (one owner for the whole call) ────────────────────────────────────
   const reconnectAttemptRef = useRef<number>(0);
@@ -75,7 +88,6 @@ export function useCallSession() {
   const bargeInTriggeredRef = useRef<boolean>(false); // Track if barge-in actually fired for this utterance.
   const bargeInEnableAtRef = useRef<number>(0); // Timestamp after which barge-in is allowed for this utterance.
   const autoDifficultyEnabledRef = useRef<boolean>(true);
-  const authTokenRef = useRef<string>("");
 
   const refs: CallRefs = {
     reconnectAttemptRef,
@@ -122,14 +134,9 @@ export function useCallSession() {
 
   const { sendAuthToken, sendDifficultyMode } = useSocketSenders(socketRef);
 
-  const { authLoading, roleChecking, authToken, authEmail, trainerEmail, organizationName } = useCallAuth({
-    authTokenRef,
-    sendAuthToken,
-  });
+  const { trainerEmail, organizationName } = useCallAuth({ authToken, sendAuthToken });
 
-  const { customScenarios } = useCustomScenarios({ authLoading, authToken });
-
-  const complaint = useComplaint({ authToken });
+  const { customScenarios } = useCustomScenarios({ authToken });
 
   const {
     latestSessionId,
@@ -168,7 +175,7 @@ export function useCallSession() {
   useAgentSocket({
     refs,
     coachHintsEnabledRef,
-    micStatus,
+    setReconnectAttempts,
     setStatus,
     setErrorBanner,
     setSuccessBanner,
@@ -195,6 +202,17 @@ export function useCallSession() {
     sendDifficultyMode,
     stopRecording,
   });
+
+  // The "Generating your feedback…" overlay ends when the feedback arrives or the connection drops, and never
+  // hangs forever if the backend does not answer.
+  useEffect(() => {
+    if (feedback || status !== "connected") setGeneratingFeedback(false);
+  }, [feedback, status]);
+  useEffect(() => {
+    if (!generatingFeedback) return;
+    const timer = window.setTimeout(() => setGeneratingFeedback(false), FEEDBACK_TIMEOUT_MS);
+    return () => window.clearTimeout(timer);
+  }, [generatingFeedback]);
 
   // ── Call controls (click handlers) ─────────────────────────────────────────
   function handleSpeakButton() {
@@ -223,6 +241,7 @@ export function useCallSession() {
     }
     // Request feedback from backend.
     socketRef.current?.send(JSON.stringify({ type: MESSAGE_TYPES.CALL_END }));
+    if (status === "connected") setGeneratingFeedback(true);
     console.log("End call requested");
   }
 
@@ -239,6 +258,7 @@ export function useCallSession() {
     setScenarioLocked(false);
     setSelectedCustomScenario(null);
     clearCoachHint();
+    setGeneratingFeedback(false);
     socketRef.current?.send(JSON.stringify({ type: MESSAGE_TYPES.CALL_RESET }));
     console.log("Call reset");
   }
@@ -259,10 +279,8 @@ export function useCallSession() {
     setErrorBanner,
     successBanner,
     reconnectAttemptRef,
-    // auth / identity
-    authLoading,
-    roleChecking,
-    authEmail,
+    reconnectAttempts,
+    // identity extras (trainer / organisation shown in the sidebar)
     trainerEmail,
     organizationName,
     // call
@@ -271,6 +289,7 @@ export function useCallSession() {
     conversation,
     agentSpeaking,
     callEnded,
+    generatingFeedback,
     feedback,
     callMetrics,
     sessionMetrics,
@@ -300,8 +319,6 @@ export function useCallSession() {
     sessionsVisible,
     loadPastSessions,
     downloadReport,
-    // complaint modal
-    complaint,
     // controls
     enableAudio,
     stopRecording,
