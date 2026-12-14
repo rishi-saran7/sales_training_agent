@@ -5,6 +5,7 @@ const http = require('http');
 const cors = require('cors');
 const PDFDocument = require('pdfkit');
 const { setupWebsocket } = require('./websocket');
+const { buildChatBody, effortFor, noteResponseModel, readContent } = require('./llmClient');
 const { supabase } = require('./lib/supabase');
 const { aggregateMetrics } = require('./metricsEngine');
 const { aggregateVoiceMetrics } = require('./voiceMetrics');
@@ -2462,13 +2463,15 @@ app.post('/api/scenarios/polish', async (req, res) => {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${LLM_API_KEY}`,
       },
-      body: JSON.stringify({
-        model: LLM_MODEL,
-        messages: [{ role: 'user', content: userMessage }],
-        max_tokens: 500,
-        temperature: 0.3,
-        stream: false,
-      }),
+      body: JSON.stringify(
+        buildChatBody({
+          model: LLM_MODEL,
+          messages: [{ role: 'user', content: userMessage }],
+          maxCompletionTokens: 500,
+          effort: effortFor('polish'),
+          temperature: 0.3,
+        })
+      ),
     });
 
     if (!llmResponse.ok) {
@@ -2479,7 +2482,8 @@ app.post('/api/scenarios/polish', async (req, res) => {
     }
 
     const json = await llmResponse.json();
-    const polished_prompt = ((json.choices && json.choices[0] && json.choices[0].message && json.choices[0].message.content) || '').trim();
+    noteResponseModel(json, LLM_MODEL);
+    const polished_prompt = readContent(json, 'scenarios');
     if (!polished_prompt) {
       res.status(500).json({ error: 'Failed to polish scenario' });
       return;

@@ -1,7 +1,7 @@
 const { WebSocketServer } = require('ws');
 const { randomUUID } = require('crypto');
 const { DeepgramClient } = require('./deepgramClient');
-const { LlmClient } = require('./llmClient');
+const { LlmClient, effortFor } = require('./llmClient');
 const { TtsClient, selectVoice } = require('./ttsClient');
 const { supabase } = require('./lib/supabase');
 const { computeMetrics } = require('./metricsEngine');
@@ -15,10 +15,11 @@ const usage = require('./lib/usageTracker');
 const SILENCE_TIMEOUT_MS = 5000; // Fallback: 5 seconds after last speech to trigger LLM response.
                                  // Normally Deepgram's UtteranceEnd fires sooner (see utterance_end_ms).
 const COACH_HINT_COOLDOWN_MS = 10000;
+const FEEDBACK_MAX_COMPLETION_TOKENS = 1500; // End-of-call feedback JSON (must be >= 1200).
 const COACHING_SYSTEM_PROMPT =
   'You are a live sales coach.\n' +
-  'Provide a short, actionable suggestion (1 sentence max).\n' +
-  'Only suggest improvements.\n' +
+  'Give ONE short, actionable tip of at most 15 words, focused on the single most important improvement.\n' +
+  'No lists, no multiple suggestions.\n' +
   'If no suggestion is needed, return null.';
 
 const DIFFICULTY_CONFIG = {
@@ -403,7 +404,7 @@ function setupWebsocket(server) {
         const hintText = await llmClient.generate([
           { role: 'system', content: COACHING_SYSTEM_PROMPT },
           { role: 'user', content: coachPrompt },
-        ]);
+        ], { effort: effortFor('coach'), maxCompletionTokens: 60, label: 'coach' });
 
         const cleaned = (hintText || '').trim();
         if (!cleaned || /^null$/i.test(cleaned) || /^none$/i.test(cleaned)) {
@@ -439,7 +440,10 @@ function setupWebsocket(server) {
       try {
         const endLlmTimer = perf.start('llm', { sessionId, turn: turnCount });
         usage.trackLLM(currentUserId || 'anonymous');
-        const responseText = await llmClient.generate(conversation);
+        const responseText = await llmClient.generate(conversation, {
+          effort: effortFor('conversation'),
+          label: 'llm',
+        });
         endLlmTimer();
         if (callEnded) return;
         const safeResponse = responseText || '...';
@@ -635,7 +639,7 @@ function setupWebsocket(server) {
         const endFeedbackTimer = perf.start('feedback', { sessionId });
         const feedbackText = await llmClient.generate([
           { role: 'system', content: feedbackPrompt },
-        ]);
+        ], { effort: effortFor('feedback'), maxCompletionTokens: FEEDBACK_MAX_COMPLETION_TOKENS, jsonMode: true, label: 'feedback' });
         endFeedbackTimer();
 
         // Parse and validate JSON.
