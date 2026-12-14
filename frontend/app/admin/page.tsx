@@ -31,6 +31,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import type { OrgRow, TrainerRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { authFetch, loadErrorMessage } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
@@ -85,16 +86,12 @@ function AdminPageContent({ session }: { session: GateSession }) {
       setError("");
       try {
         const [trainerRes, orgRes] = await Promise.all([
-          fetch(`${API_BASE}/api/admin/trainers`, {
-            headers: { Authorization: `Bearer ${authToken}` },
-          }),
-          fetch(`${API_BASE}/api/admin/orgs`, {
-            headers: { Authorization: `Bearer ${authToken}` },
-          }),
+          authFetch(authToken, `/api/admin/trainers`),
+          authFetch(authToken, `/api/admin/orgs`),
         ]);
 
         if (!trainerRes.ok || !orgRes.ok) {
-          throw new Error("Failed to load admin data");
+          throw new Error(`Failed to load admin data (${!trainerRes.ok ? trainerRes.status : orgRes.status})`);
         }
 
         const trainerPayload = await trainerRes.json();
@@ -109,7 +106,7 @@ function AdminPageContent({ session }: { session: GateSession }) {
         if (active) setError(
           isNetworkError
             ? "Cannot reach the server. Please check that the backend is running and try again."
-            : "Failed to load admin data"
+            : loadErrorMessage(err, "Failed to load admin data")
         );
       } finally {
         if (active) setLoading(false);
@@ -147,12 +144,8 @@ function AdminPageContent({ session }: { session: GateSession }) {
     setError("");
     try {
       const [trainerRes, orgRes] = await Promise.all([
-        fetch(`${API_BASE}/api/admin/trainers`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        }),
-        fetch(`${API_BASE}/api/admin/orgs`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        }),
+        authFetch(authToken, `/api/admin/trainers`),
+        authFetch(authToken, `/api/admin/orgs`),
       ]);
       if (!trainerRes.ok || !orgRes.ok) {
         throw new Error("Failed to refresh");

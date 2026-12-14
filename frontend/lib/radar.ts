@@ -8,6 +8,9 @@ import type {
 // L1157-1161, L1227-1232) and the identical trainee page. The maths is copied
 // expression-for-expression; do not "simplify" it.
 //
+// Round 2: an input that is `null` (not measured, e.g. no session has it) makes that axis DROP OUT of the chart
+// instead of being plotted as 0. The formulas for present values are unchanged.
+//
 // Sample outputs (hand-checked against the original inline expressions):
 //
 //   conversationRadar({ engagement 7, talk_ratio 0.5, user_questions 3, rapport 6, filler_rate 2.5 })
@@ -26,40 +29,52 @@ export type MetricPoint = { metric: string; value: number };
 export type TopicPoint = { topic: string; pct: number };
 export type SkillPoint = { skill: string; score: number };
 
+type Num = number | null | undefined;
+const has = (v: Num): v is number => v !== null && v !== undefined && Number.isFinite(v);
+
+/** Keeps only the axes whose inputs were all measured. */
+function points<T extends { value?: number; score?: number; pct?: number }>(
+  rows: Array<[T, boolean]>
+): T[] {
+  return rows.filter(([, ok]) => ok).map(([row]) => row);
+}
+
 export function conversationRadar(m: ConversationMetrics): MetricPoint[] {
-  return [
-    { metric: "Engagement", value: m.avg_engagement_score },
-    { metric: "Talk Balance", value: Math.min(10, (1 - Math.abs(m.avg_talk_ratio - 0.5) * 4) * 10) },
-    { metric: "Questions", value: Math.min(10, m.avg_user_questions * 2) },
-    { metric: "Rapport", value: Math.min(10, m.avg_rapport_phrases * 2) },
-    { metric: "Fluency", value: Math.max(0, 10 - m.avg_filler_word_rate) },
-  ];
+  return points<MetricPoint>([
+    [{ metric: "Engagement", value: m.avg_engagement_score as number }, has(m.avg_engagement_score)],
+    [{ metric: "Talk Balance", value: Math.min(10, (1 - Math.abs((m.avg_talk_ratio as number) - 0.5) * 4) * 10) }, has(m.avg_talk_ratio)],
+    [{ metric: "Questions", value: Math.min(10, (m.avg_user_questions as number) * 2) }, has(m.avg_user_questions)],
+    [{ metric: "Rapport", value: Math.min(10, (m.avg_rapport_phrases as number) * 2) }, has(m.avg_rapport_phrases)],
+    // Filler rate = um/uh/er/ah + like/you know/etc., each token once. The voice radar "Fluency" axis uses the um/uh part only.
+    [{ metric: "Filler control", value: Math.max(0, 10 - (m.avg_filler_word_rate as number)) }, has(m.avg_filler_word_rate)],
+  ]);
 }
 
 export function voiceRadar(v: VoiceMetrics): MetricPoint[] {
-  return [
-    { metric: "Confidence", value: v.avg_confidence_score },
-    { metric: "Clarity", value: v.avg_vocal_clarity_score },
-    { metric: "Energy", value: v.avg_energy_score },
-    { metric: "Fluency", value: Math.max(0, 10 - v.avg_hesitation_rate * 2) },
-    { metric: "Pacing", value: Math.min(10, v.avg_speaking_rate_wpm >= 120 && v.avg_speaking_rate_wpm <= 160 ? 10 : Math.max(0, 10 - Math.abs(v.avg_speaking_rate_wpm - 140) / 10)) },
-  ];
+  const wpm = v.avg_speaking_rate_wpm as number;
+  return points<MetricPoint>([
+    [{ metric: "Confidence", value: v.avg_confidence_score as number }, has(v.avg_confidence_score)],
+    [{ metric: "Clarity", value: v.avg_vocal_clarity_score as number }, has(v.avg_vocal_clarity_score)],
+    [{ metric: "Energy", value: v.avg_energy_score as number }, has(v.avg_energy_score)],
+    [{ metric: "Fluency", value: Math.max(0, 10 - (v.avg_hesitation_rate as number) * 2) }, has(v.avg_hesitation_rate)],
+    [{ metric: "Pacing", value: Math.min(10, wpm >= 120 && wpm <= 160 ? 10 : Math.max(0, 10 - Math.abs(wpm - 140) / 10)) }, has(v.avg_speaking_rate_wpm)],
+  ]);
 }
 
 export function topicDetection(m: ConversationMetrics): TopicPoint[] {
-  return [
-    { topic: "Objections", pct: m.customer_objection_pct },
-    { topic: "Pricing", pct: m.pricing_session_pct },
-    { topic: "Competitors", pct: m.competitor_session_pct },
-    { topic: "Closing", pct: m.closing_session_pct },
-  ];
+  return points<TopicPoint>([
+    [{ topic: "Objections", pct: m.customer_objection_pct as number }, has(m.customer_objection_pct)],
+    [{ topic: "Pricing", pct: m.pricing_session_pct as number }, has(m.pricing_session_pct)],
+    [{ topic: "Competitors", pct: m.competitor_session_pct as number }, has(m.competitor_session_pct)],
+    [{ topic: "Closing", pct: m.closing_session_pct as number }, has(m.closing_session_pct)],
+  ]);
 }
 
 export function skillBreakdown(summary: AnalyticsSummary): SkillPoint[] {
-  return [
-    { skill: "Overall", score: Number(summary.avgOverallScore.toFixed(2)) },
-    { skill: "Objection", score: Number(summary.avgObjectionHandling.toFixed(2)) },
-    { skill: "Clarity", score: Number(summary.avgCommunicationClarity.toFixed(2)) },
-    { skill: "Confidence", score: Number(summary.avgConfidence.toFixed(2)) },
-  ];
+  return points<SkillPoint>([
+    [{ skill: "Overall", score: Number(Number(summary.avgOverallScore).toFixed(2)) }, has(summary.avgOverallScore)],
+    [{ skill: "Objection", score: Number(Number(summary.avgObjectionHandling).toFixed(2)) }, has(summary.avgObjectionHandling)],
+    [{ skill: "Clarity", score: Number(Number(summary.avgCommunicationClarity).toFixed(2)) }, has(summary.avgCommunicationClarity)],
+    [{ skill: "Confidence", score: Number(Number(summary.avgConfidence).toFixed(2)) }, has(summary.avgConfidence)],
+  ]);
 }

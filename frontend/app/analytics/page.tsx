@@ -32,6 +32,8 @@ import type {
   TraineeItem,
   UnassignedUser,
 } from "@/lib/types";
+import { authFetch, loadErrorMessage } from "@/lib/api";
+import { scenarioDisplayText } from "@/lib/scenarioName";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
@@ -101,11 +103,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
           return;
         }
 
-        const response = await fetch(`${API_BASE}/api/analytics`, {
-          headers: {
-            Authorization: `Bearer ${authToken}`,
-          },
-        });
+        const response = await authFetch(authToken, `/api/analytics`);
         if (!response.ok) {
           throw new Error(`Request failed with ${response.status}`);
         }
@@ -121,7 +119,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
           setError(
             isNetworkError
               ? "Cannot reach the server. Please check that the backend is running and try again."
-              : "Failed to load analytics"
+              : loadErrorMessage(err, "Failed to load analytics")
           );
         }
       } finally {
@@ -160,11 +158,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
 
     setReportLoading(true);
     try {
-      const response = await fetch(`${API_BASE}/api/report/analytics`, {
-        headers: {
-          Authorization: `Bearer ${authToken}`,
-        },
-      });
+      const response = await authFetch(authToken, `/api/report/analytics`);
       if (!response.ok) {
         throw new Error(`Request failed with ${response.status}`);
       }
@@ -190,15 +184,13 @@ function AnalyticsContent({ session }: { session: GateSession }) {
     setScenariosLoading(true);
     setScenariosError("");
     try {
-      const res = await fetch(`${API_BASE}/api/scenarios`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await authFetch(token, `/api/scenarios`);
       if (!res.ok) throw new Error("Failed to load scenarios");
       const payload = await res.json();
       setCustomScenarios(Array.isArray(payload?.scenarios) ? payload.scenarios : []);
     } catch (err) {
       console.error("Failed to load scenarios", err);
-      setScenariosError("Failed to load scenarios");
+      setScenariosError(loadErrorMessage(err, "Failed to load scenarios"));
     } finally {
       setScenariosLoading(false);
     }
@@ -206,9 +198,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
 
   async function loadTraineeList(token: string) {
     try {
-      const res = await fetch(`${API_BASE}/api/scenarios/trainee-list`, {
-        headers: { Authorization: `Bearer ${token}` },
-      });
+      const res = await authFetch(token, `/api/scenarios/trainee-list`);
       if (!res.ok) return;
       const payload = await res.json();
       setTraineeList(Array.isArray(payload?.trainees) ? payload.trainees : []);
@@ -222,12 +212,8 @@ function AnalyticsContent({ session }: { session: GateSession }) {
     setTeamError("");
     try {
       const [teamRes, unassignedRes] = await Promise.all([
-        fetch(`${API_BASE}/api/org/team`, {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
-        fetch(`${API_BASE}/api/org/unassigned`, {
-          headers: { Authorization: `Bearer ${token}` },
-        }),
+        authFetch(token, `/api/org/team`),
+        authFetch(token, `/api/org/unassigned`),
       ]);
 
       if (!teamRes.ok) {
@@ -243,7 +229,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
       setUnassignedUsers(Array.isArray(unassignedPayload?.users) ? unassignedPayload.users : []);
     } catch (err) {
       console.error("Failed to load team data", err);
-      setTeamError("Failed to load team data");
+      setTeamError(loadErrorMessage(err, "Failed to load team data"));
     } finally {
       setTeamLoading(false);
     }
@@ -406,11 +392,13 @@ function AnalyticsContent({ session }: { session: GateSession }) {
 
   const scenarioData = useMemo(() => {
     if (!data?.byScenario) return [];
-    return data.byScenario.map((entry) => ({
-      scenario: entry.scenario,
-      avgOverallScore: Number(entry.avgOverallScore.toFixed(2)),
-      count: entry.count,
-    }));
+    return data.byScenario
+      .filter((entry) => entry.avgOverallScore !== null && entry.avgOverallScore !== undefined)
+      .map((entry) => ({
+        scenario: scenarioDisplayText(entry.scenario), // no "custom:" prefix on the axis
+        avgOverallScore: Number(Number(entry.avgOverallScore).toFixed(2)),
+        count: entry.count,
+      }));
   }, [data]);
 
   const radarData = useMemo(() => {
@@ -419,17 +407,18 @@ function AnalyticsContent({ session }: { session: GateSession }) {
   }, [data]);
 
   const leaderboard = useMemo(() => {
-    return [...teamMembers].sort((a, b) => b.avgOverallScore - a.avgOverallScore);
+    // Trainees without a scored session go last.
+    return [...teamMembers].sort((a, b) => (b.avgOverallScore ?? -1) - (a.avgOverallScore ?? -1));
   }, [teamMembers]);
 
   // KPI figures for the team dashboard, derived from the data already loaded (no extra requests).
   const teamKpis = useMemo(() => {
-    const active = teamMembers.filter((member) => member.sessionCount > 0);
+    const active = teamMembers.filter((member) => member.sessionCount > 0 && member.avgOverallScore !== null);
     return {
       trainees: teamMembers.length,
       sessions: teamMembers.reduce((total, member) => total + member.sessionCount, 0),
       average: active.length
-        ? active.reduce((total, member) => total + member.avgOverallScore, 0) / active.length
+        ? active.reduce((total, member) => total + (member.avgOverallScore ?? 0), 0) / active.length
         : null,
     };
   }, [teamMembers]);

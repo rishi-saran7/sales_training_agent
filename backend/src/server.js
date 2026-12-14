@@ -32,7 +32,9 @@ app.use(cors({
   origin: [
     'http://localhost:3000',
     'https://sales-training-agent-rishi-saran7s-projects.vercel.app'
-  ]
+  ],
+  // The browser may only read these cross-origin response headers when they are exposed (the UI backs off on 429).
+  exposedHeaders: ['Retry-After', 'RateLimit-Limit', 'RateLimit-Remaining', 'RateLimit-Reset'],
 }));
 
 // ── Rate limiting ────────────────────────────────────────────────────────────
@@ -190,8 +192,14 @@ function formatDate(value) {
 }
 
 function formatScore(value) {
+  if (value === null || value === undefined || value === '') return 'N/A'; // Number(null) is 0, not "missing"
   const num = Number(value);
   return Number.isFinite(num) ? `${num}/10` : 'N/A';
+}
+
+/** Report helper: 'N/A' for a missing value, otherwise `format(value)`. Metrics can be null (never 0) when unmeasured. */
+function orNA(value, format = (v) => String(v)) {
+  return value === null || value === undefined || Number.isNaN(value) ? 'N/A' : format(value);
 }
 
 function summarizeTranscript(transcript) {
@@ -412,9 +420,27 @@ function computeTrendDelta(rows) {
   return roundScore(avg(recent) - avg(previous));
 }
 
+/** Finite number or null. A missing value (null / undefined / '') is NOT 0: Number(null) is 0, so check first. */
 function toNumber(value) {
+  if (value === null || value === undefined || value === '') return null;
   const num = Number(value);
   return Number.isFinite(num) ? num : null;
+}
+
+/** Running mean that only counts values that exist. `mean()` is null when nothing was added. */
+function createMean() {
+  let sum = 0;
+  let n = 0;
+  return {
+    add(value) {
+      if (value !== null && value !== undefined) {
+        sum += value;
+        n += 1;
+      }
+    },
+    mean: () => (n > 0 ? sum / n : null),
+    count: () => n,
+  };
 }
 
 async function fetchAnalyticsData(userIds) {
@@ -423,12 +449,12 @@ async function fetchAnalyticsData(userIds) {
     return {
       summary: {
         totalSessions: 0,
-        avgOverallScore: 0,
-        avgObjectionHandling: 0,
-        avgCommunicationClarity: 0,
-        avgConfidence: 0,
-        bestScore: 0,
-        worstScore: 0,
+        avgOverallScore: null,
+        avgObjectionHandling: null,
+        avgCommunicationClarity: null,
+        avgConfidence: null,
+        bestScore: null,
+        worstScore: null,
       },
       trend: [],
       byScenario: [],
@@ -442,24 +468,25 @@ async function fetchAnalyticsData(userIds) {
       'scenario, created_at, feedback, overall_score:feedback->>overall_score, objection_handling:feedback->>objection_handling, communication_clarity:feedback->>communication_clarity, confidence:feedback->>confidence'
     )
     .in('user_id', ids)
-    .order('created_at', { ascending: true })
+    // Newest 500 sessions (the old ascending order + limit silently dropped the newest ones past 500).
+    .order('created_at', { ascending: false })
     .limit(500);
 
   if (error) {
     throw error;
   }
 
-  const rows = Array.isArray(data) ? data : [];
+  const rows = (Array.isArray(data) ? data : []).slice().reverse(); // oldest -> newest for the trend
   if (rows.length === 0) {
     return {
       summary: {
         totalSessions: 0,
-        avgOverallScore: 0,
-        avgObjectionHandling: 0,
-        avgCommunicationClarity: 0,
-        avgConfidence: 0,
-        bestScore: 0,
-        worstScore: 0,
+        avgOverallScore: null,
+        avgObjectionHandling: null,
+        avgCommunicationClarity: null,
+        avgConfidence: null,
+        bestScore: null,
+        worstScore: null,
       },
       trend: [],
       byScenario: [],
@@ -467,15 +494,12 @@ async function fetchAnalyticsData(userIds) {
     };
   }
 
-  const totals = {
-    overall: 0,
-    objection: 0,
-    clarity: 0,
-    confidence: 0,
-    count: 0,
-    best: null,
-    worst: null,
-  };
+  const overallMean = createMean();
+  const objectionMean = createMean();
+  const clarityMean = createMean();
+  const confidenceMean = createMean();
+  let best = null;
+  let worst = null;
 
   const scenarioBuckets = new Map();
   const trend = [];
@@ -487,15 +511,14 @@ async function fetchAnalyticsData(userIds) {
     const confidence = toNumber(row.confidence);
     const scenario = row.scenario || 'Unknown';
 
+    overallMean.add(overall);
+    objectionMean.add(objection);
+    clarityMean.add(clarity);
+    confidenceMean.add(confidence);
     if (overall !== null) {
-      totals.overall += overall;
-      totals.count += 1;
-      totals.best = totals.best === null ? overall : Math.max(totals.best, overall);
-      totals.worst = totals.worst === null ? overall : Math.min(totals.worst, overall);
+      best = best === null ? overall : Math.max(best, overall);
+      worst = worst === null ? overall : Math.min(worst, overall);
     }
-    if (objection !== null) totals.objection += objection;
-    if (clarity !== null) totals.clarity += clarity;
-    if (confidence !== null) totals.confidence += confidence;
 
     trend.push({
       created_at: row.created_at,
@@ -518,7 +541,7 @@ async function fetchAnalyticsData(userIds) {
 
   const byScenario = Array.from(scenarioBuckets.values()).map((bucket) => ({
     scenario: bucket.scenario,
-    avgOverallScore: bucket.count > 0 ? bucket.totalOverall / bucket.count : 0,
+    avgOverallScore: bucket.count > 0 ? bucket.totalOverall / bucket.count : null,
     count: bucket.count,
   }));
 
@@ -542,13 +565,14 @@ async function fetchAnalyticsData(userIds) {
 
   return {
     summary: {
-      totalSessions: totals.count,
-      avgOverallScore: totals.count > 0 ? totals.overall / totals.count : 0,
-      avgObjectionHandling: totals.count > 0 ? totals.objection / totals.count : 0,
-      avgCommunicationClarity: totals.count > 0 ? totals.clarity / totals.count : 0,
-      avgConfidence: totals.count > 0 ? totals.confidence / totals.count : 0,
-      bestScore: totals.best ?? 0,
-      worstScore: totals.worst ?? 0,
+      totalSessions: rows.length,
+      scoredSessions: overallMean.count(),
+      avgOverallScore: overallMean.mean(),
+      avgObjectionHandling: objectionMean.mean(),
+      avgCommunicationClarity: clarityMean.mean(),
+      avgConfidence: confidenceMean.mean(),
+      bestScore: best,
+      worstScore: worst,
     },
     trend,
     byScenario,
@@ -887,44 +911,41 @@ app.get('/api/org/team', async (req, res) => {
     const stats = new Map();
     (sessions || []).forEach((session) => {
       const feedback = session.feedback || {};
-      const overall = toNumber(feedback.overall_score) ?? 0;
-      const objection = toNumber(feedback.objection_handling) ?? 0;
-      const clarity = toNumber(feedback.communication_clarity) ?? 0;
-      const confidence = toNumber(feedback.confidence) ?? 0;
       if (!stats.has(session.user_id)) {
         stats.set(session.user_id, {
           count: 0,
-          overall: 0,
-          objection: 0,
-          clarity: 0,
-          confidence: 0,
+          overall: createMean(),
+          objection: createMean(),
+          clarity: createMean(),
+          confidence: createMean(),
         });
       }
       const entry = stats.get(session.user_id);
       entry.count += 1;
-      entry.overall += overall;
-      entry.objection += objection;
-      entry.clarity += clarity;
-      entry.confidence += confidence;
+      // Only sessions that have the score are averaged (a missing score is not a 0).
+      entry.overall.add(toNumber(feedback.overall_score));
+      entry.objection.add(toNumber(feedback.objection_handling));
+      entry.clarity.add(toNumber(feedback.communication_clarity));
+      entry.confidence.add(toNumber(feedback.confidence));
     });
 
     const membersPayload = traineeIds.map((traineeId) => {
       const entry = stats.get(traineeId) || {
         count: 0,
-        overall: 0,
-        objection: 0,
-        clarity: 0,
-        confidence: 0,
+        overall: createMean(),
+        objection: createMean(),
+        clarity: createMean(),
+        confidence: createMean(),
       };
-      const count = entry.count || 0;
       return {
         user_id: traineeId,
         email: emailMap.get(traineeId) || 'Unknown',
-        avgOverallScore: count > 0 ? entry.overall / count : 0,
-        avgObjectionHandling: count > 0 ? entry.objection / count : 0,
-        avgCommunicationClarity: count > 0 ? entry.clarity / count : 0,
-        avgConfidence: count > 0 ? entry.confidence / count : 0,
-        sessionCount: count,
+        // null (not 0) when the trainee has no scored session: the UI shows "—".
+        avgOverallScore: entry.overall.mean(),
+        avgObjectionHandling: entry.objection.mean(),
+        avgCommunicationClarity: entry.clarity.mean(),
+        avgConfidence: entry.confidence.mean(),
+        sessionCount: entry.count,
       };
     });
 
@@ -2151,34 +2172,34 @@ app.get('/api/report/analytics', async (req, res) => {
     if (analytics.conversationMetrics) {
       const cm = analytics.conversationMetrics;
       addSectionTitle(doc, 'Conversation Intelligence (Averages)');
-      doc.text(`Avg Talk Ratio: ${(cm.avg_talk_ratio * 100).toFixed(0)}%`);
-      doc.text(`Avg Questions Asked: ${cm.avg_user_questions}`);
-      doc.text(`Avg Filler Word Rate: ${cm.avg_filler_word_rate}%`);
-      doc.text(`Avg Turn Length: ${cm.avg_turn_length} words`);
-      doc.text(`Avg Interruptions: ${cm.avg_interruption_count}`);
+      doc.text(`Avg Talk Ratio: ${orNA(cm.avg_talk_ratio, (v) => `${(v * 100).toFixed(0)}%`)}`);
+      doc.text(`Avg Questions Asked: ${orNA(cm.avg_user_questions)}`);
+      doc.text(`Avg Filler Word Rate: ${orNA(cm.avg_filler_word_rate, (v) => `${v}%`)}`);
+      doc.text(`Avg Turn Length: ${orNA(cm.avg_turn_length, (v) => `${v} words`)}`);
+      doc.text(`Avg Interruptions: ${orNA(cm.avg_interruption_count)}`);
       if (cm.avg_response_latency_ms != null) {
         doc.text(`Avg Response Latency: ${(cm.avg_response_latency_ms / 1000).toFixed(1)}s`);
       }
-      doc.text(`Avg Speaking Pace: ${cm.avg_words_per_minute} wpm`);
-      doc.text(`Avg Engagement Score: ${cm.avg_engagement_score}/10`);
-      doc.text(`Sessions with Objections: ${cm.customer_objection_pct}%`);
-      doc.text(`Sessions with Pricing Discussion: ${cm.pricing_session_pct}%`);
-      doc.text(`Sessions with Competitor Mentions: ${cm.competitor_session_pct}%`);
-      doc.text(`Sessions with Closing Attempts: ${cm.closing_session_pct}%`);
+      doc.text(`Avg Pace (whole call): ${orNA(cm.avg_words_per_minute, (v) => `${v} wpm`)}`);
+      doc.text(`Avg Engagement Score: ${orNA(cm.avg_engagement_score, (v) => `${v}/10`)}`);
+      doc.text(`Sessions with Objections: ${orNA(cm.customer_objection_pct, (v) => `${v}%`)}`);
+      doc.text(`Sessions with Pricing Discussion: ${orNA(cm.pricing_session_pct, (v) => `${v}%`)}`);
+      doc.text(`Sessions with Competitor Mentions: ${orNA(cm.competitor_session_pct, (v) => `${v}%`)}`);
+      doc.text(`Sessions with Closing Attempts: ${orNA(cm.closing_session_pct, (v) => `${v}%`)}`);
     }
 
     // Voice / Audio Intelligence Averages.
     if (analytics.voiceMetrics) {
       const vm = analytics.voiceMetrics;
       addSectionTitle(doc, 'Voice Intelligence (Averages)');
-      doc.text(`Avg Speaking Rate: ${vm.avg_speaking_rate_wpm} wpm`);
-      doc.text(`Avg Silence Duration: ${(vm.avg_silence_duration_ms / 1000).toFixed(1)}s`);
-      doc.text(`Avg Pause Length: ${(vm.avg_pause_ms / 1000).toFixed(1)}s`);
-      doc.text(`Avg Hesitation Count: ${vm.avg_hesitation_count}`);
-      doc.text(`Avg Hesitation Rate: ${vm.avg_hesitation_rate}%`);
-      doc.text(`Avg Confidence Score: ${vm.avg_confidence_score}/10`);
-      doc.text(`Avg Vocal Clarity Score: ${vm.avg_vocal_clarity_score}/10`);
-      doc.text(`Avg Energy Score: ${vm.avg_energy_score}/10`);
+      doc.text(`Avg Speaking Rate (while talking): ${orNA(vm.avg_speaking_rate_wpm, (v) => `${v} wpm`)}`);
+      doc.text(`Avg Pause Time: ${orNA(vm.avg_silence_duration_ms, (v) => `${(v / 1000).toFixed(1)}s`)}`);
+      doc.text(`Avg Pause Length: ${orNA(vm.avg_pause_ms, (v) => `${(v / 1000).toFixed(1)}s`)}`);
+      doc.text(`Avg Hesitation Count: ${orNA(vm.avg_hesitation_count)}`);
+      doc.text(`Avg Hesitation Rate: ${orNA(vm.avg_hesitation_rate, (v) => `${v}%`)}`);
+      doc.text(`Avg Confidence Score: ${orNA(vm.avg_confidence_score, (v) => `${v}/10`)}`);
+      doc.text(`Avg Vocal Clarity Score: ${orNA(vm.avg_vocal_clarity_score, (v) => `${v}/10`)}`);
+      doc.text(`Avg Energy Score: ${orNA(vm.avg_energy_score, (v) => `${v}/10`)}`);
       if (vm.avg_stt_confidence != null) {
         doc.text(`Avg STT Confidence: ${(vm.avg_stt_confidence * 100).toFixed(0)}%`);
       }
@@ -2294,15 +2315,15 @@ app.get('/api/report/:sessionId', async (req, res) => {
     const cm = feedback.conversation_metrics;
     if (cm) {
       addSectionTitle(doc, 'Conversation Intelligence');
-      doc.text(`Talk Ratio (Trainee): ${(cm.talk_ratio * 100).toFixed(0)}%`);
+      doc.text(`Talk Ratio (Trainee): ${orNA(cm.talk_ratio, (v) => `${(v * 100).toFixed(0)}%`)}`);
       doc.text(`Questions Asked: ${cm.user_questions_asked}`);
-      doc.text(`Filler Words: ${cm.filler_word_count} (${cm.filler_word_rate}% of words)`);
-      doc.text(`Avg Turn Length: ${cm.avg_turn_length} words`);
+      doc.text(`Filler Words: ${cm.filler_word_count} (${cm.filler_word_rate}% of words, includes um/uh)`);
+      doc.text(`Avg Turn Length: ${orNA(cm.avg_turn_length, (v) => `${v} words`)}`);
       doc.text(`Interruptions: ${cm.interruption_count}`);
       if (cm.avg_response_latency_ms != null) {
         doc.text(`Avg Response Latency: ${(cm.avg_response_latency_ms / 1000).toFixed(1)}s`);
       }
-      doc.text(`Speaking Pace: ${cm.user_words_per_minute} wpm`);
+      doc.text(`Pace (whole call): ${orNA(cm.user_words_per_minute, (v) => `${v} wpm`)}`);
       doc.text(`Engagement Score: ${cm.engagement_score}/10`);
       doc.text(`Rapport Phrases Used: ${cm.rapport_building_phrases}`);
 
@@ -2324,11 +2345,11 @@ app.get('/api/report/:sessionId', async (req, res) => {
     const vm = feedback.audio_metrics;
     if (vm) {
       addSectionTitle(doc, 'Voice Intelligence');
-      doc.text(`Speaking Rate: ${vm.speaking_rate_wpm} wpm (${vm.pace_label || 'unknown'})`);
-      doc.text(`Speaking Duration: ${(vm.speaking_duration_ms / 1000).toFixed(1)}s`);
-      doc.text(`Silence Duration: ${(vm.silence_duration_ms / 1000).toFixed(1)}s`);
-      doc.text(`Avg Pause Length: ${(vm.avg_pause_ms / 1000).toFixed(1)}s`);
-      doc.text(`Hesitations: ${vm.hesitation_count} (${vm.hesitation_rate}% of words)`);
+      doc.text(`Speaking Rate (while talking): ${orNA(vm.speaking_rate_wpm, (v) => `${v} wpm`)}${vm.pace_label ? ` (${vm.pace_label})` : ''}`);
+      doc.text(`Speaking Duration: ${orNA(vm.speaking_duration_ms, (v) => `${(v / 1000).toFixed(1)}s`)}`);
+      doc.text(`Pause Time: ${orNA(vm.silence_duration_ms, (v) => `${(v / 1000).toFixed(1)}s`)}`);
+      doc.text(`Avg Pause Length: ${orNA(vm.avg_pause_ms, (v) => `${(v / 1000).toFixed(1)}s`)}`);
+      doc.text(`Hesitations: ${vm.hesitation_count} (${orNA(vm.hesitation_rate, (v) => `${v}%`)} of words; also counted in Filler Words)`);
       doc.text(`Confidence Score: ${vm.confidence_score}/10`);
       doc.text(`Vocal Clarity Score: ${vm.vocal_clarity_score}/10`);
       doc.text(`Energy Score: ${vm.energy_score}/10`);

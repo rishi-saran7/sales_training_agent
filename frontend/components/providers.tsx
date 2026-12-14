@@ -2,6 +2,9 @@
 
 import type { ReactNode } from "react"
 
+import { ConversationsProvider } from "@/components/session/ConversationsProvider"
+import { LeaveGuardProvider } from "@/components/session/LeaveGuardProvider"
+import { SessionProvider } from "@/components/session/SessionProvider"
 import { Toaster } from "@/components/ui/toaster"
 import { TooltipProvider } from "@/components/ui/tooltip"
 
@@ -13,7 +16,11 @@ interface ProvidersProps {
 export function Providers({ children }: ProvidersProps) {
   return (
     <TooltipProvider delayDuration={200}>
-      {children}
+      <SessionProvider>
+        <ConversationsProvider>
+          <LeaveGuardProvider>{children}</LeaveGuardProvider>
+        </ConversationsProvider>
+      </SessionProvider>
       <Toaster />
     </TooltipProvider>
   )

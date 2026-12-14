@@ -38,6 +38,10 @@ export type SessionConversationMetrics = {
   customer_questions_asked: number;
   filler_word_count: number;
   filler_word_rate: number;
+  /** um/uh/er/ah/hmm part of `filler_word_count` (absent on sessions saved before this field existed). */
+  hesitation_sound_count?: number | null;
+  /** like / you know / I mean … part of `filler_word_count`. */
+  discourse_filler_count?: number | null;
   avg_turn_length: number;
   longest_monologue: number;
   interruption_count: number;
@@ -54,14 +58,22 @@ export type SessionConversationMetrics = {
   rapport_building_phrases: number;
 };
 
+/** Anything that could not be measured is `null` (never 0): the UI shows "—". */
 export type SessionAudioMetrics = {
-  speaking_duration_ms: number;
-  silence_duration_ms: number;
-  avg_pause_ms: number;
-  speaking_rate_wpm: number;
-  pace_label: string;
+  /** 2 for calls recorded after the word-timestamp fix (speaking time / pauses / rate measured from Deepgram words). */
+  metrics_version?: number;
+  /** Time spent actually talking (pauses excluded). */
+  speaking_duration_ms: number | null;
+  /** Total pause time inside the trainee's own turns (gaps >= 0.5 s between words). */
+  silence_duration_ms: number | null;
+  avg_pause_ms: number | null;
+  pause_count?: number | null;
+  longest_pause_ms?: number | null;
+  /** Words per minute WHILE TALKING. (The conversation `user_words_per_minute` is per minute of the whole call.) */
+  speaking_rate_wpm: number | null;
+  pace_label: string | null;
   hesitation_count: number;
-  hesitation_rate: number;
+  hesitation_rate: number | null;
   avg_stt_confidence: number | null;
   avg_response_latency_ms: number | null;
   interruption_count: number;
@@ -87,12 +99,15 @@ export type StartRecordingOptions = {
 // ---- Analytics (app/analytics/page.tsx, app/analytics/trainee/[userId]/page.tsx) ----
 export type AnalyticsSummary = {
   totalSessions: number;
-  avgOverallScore: number;
-  avgObjectionHandling: number;
-  avgCommunicationClarity: number;
-  avgConfidence: number;
-  bestScore: number;
-  worstScore: number;
+  /** Sessions that have an overall score (the basis of the averages). */
+  scoredSessions?: number;
+  /** Averages are `null` when no session has that score. */
+  avgOverallScore: number | null;
+  avgObjectionHandling: number | null;
+  avgCommunicationClarity: number | null;
+  avgConfidence: number | null;
+  bestScore: number | null;
+  worstScore: number | null;
 };
 
 export type AnalyticsTrendPoint = {
@@ -102,42 +117,47 @@ export type AnalyticsTrendPoint = {
 
 export type AnalyticsScenario = {
   scenario: string;
-  avgOverallScore: number;
+  avgOverallScore: number | null;
   count: number;
 };
 
 export type ConversationMetrics = {
-  avg_talk_ratio: number;
-  avg_user_questions: number;
-  avg_customer_questions: number;
-  avg_filler_word_count: number;
-  avg_filler_word_rate: number;
-  avg_turn_length: number;
-  avg_longest_monologue: number;
-  avg_interruption_count: number;
-  avg_engagement_score: number;
+  avg_talk_ratio: number | null;
+  avg_user_questions: number | null;
+  avg_customer_questions: number | null;
+  avg_filler_word_count: number | null;
+  avg_filler_word_rate: number | null;
+  avg_turn_length: number | null;
+  avg_longest_monologue: number | null;
+  avg_interruption_count: number | null;
+  avg_engagement_score: number | null;
   avg_response_latency_ms: number | null;
-  avg_words_per_minute: number;
-  avg_rapport_phrases: number;
-  objection_session_pct: number;
-  pricing_session_pct: number;
-  competitor_session_pct: number;
-  closing_session_pct: number;
-  customer_objection_pct: number;
+  avg_words_per_minute: number | null;
+  avg_rapport_phrases: number | null;
+  objection_session_pct: number | null;
+  pricing_session_pct: number | null;
+  competitor_session_pct: number | null;
+  closing_session_pct: number | null;
+  customer_objection_pct: number | null;
   total_sessions: number;
+  /** How many sessions each average is based on (sessions missing a field are excluded, not counted as 0). */
+  session_counts?: Record<string, number>;
 };
 
 export type VoiceMetrics = {
-  avg_speaking_rate_wpm: number;
-  avg_silence_duration_ms: number;
-  avg_pause_ms: number;
-  avg_hesitation_count: number;
-  avg_hesitation_rate: number;
+  dominant_pace?: string | null;
+  avg_speaking_rate_wpm: number | null;
+  avg_silence_duration_ms: number | null;
+  avg_pause_ms: number | null;
+  avg_hesitation_count: number | null;
+  avg_hesitation_rate: number | null;
   avg_stt_confidence: number | null;
-  avg_confidence_score: number;
-  avg_vocal_clarity_score: number;
-  avg_energy_score: number;
+  avg_confidence_score: number | null;
+  avg_vocal_clarity_score: number | null;
+  avg_energy_score: number | null;
   total_sessions: number;
+  /** How many sessions each average is based on (sessions missing a field are excluded, not counted as 0). */
+  session_counts?: Record<string, number>;
 };
 
 export type AnalyticsResponse = {
@@ -160,10 +180,11 @@ export type ScenarioChartPoint = { scenario: string; avgOverallScore: number; co
 export type TeamMember = {
   user_id: string;
   email: string;
-  avgOverallScore: number;
-  avgObjectionHandling: number;
-  avgCommunicationClarity: number;
-  avgConfidence: number;
+  /** `null` when the trainee has no scored session yet. */
+  avgOverallScore: number | null;
+  avgObjectionHandling: number | null;
+  avgCommunicationClarity: number | null;
+  avgConfidence: number | null;
   sessionCount: number;
 };
 

@@ -12,13 +12,17 @@ import { InlineAlert } from "@/components/feedback/InlineAlert";
 import { AppShell } from "@/components/layout/AppShell";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { RouteGate } from "@/components/layout/RouteGate";
+import { useRegisterLeaveGuard } from "@/components/session/LeaveGuardProvider";
 import type { GateSession } from "@/components/layout/RouteGate";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { MAX_RECONNECT_ATTEMPTS, SCENARIOS } from "@/hooks/call/constants";
+import { MAX_RECONNECT_ATTEMPTS, MIC_ALLOW_HINT, MIC_DENIED_MESSAGE, SCENARIOS } from "@/hooks/call/constants";
 import { useCallSession } from "@/hooks/call/useCallSession";
 import { useToast } from "@/hooks/use-toast";
 import { useElapsedSeconds } from "@/hooks/useElapsedSeconds";
+
+/** How long "End call & leave" waits for the feedback before navigating anyway. */
+const LEAVE_FEEDBACK_TIMEOUT_MS = 15_000;
 
 /**
  * Trainee call screen. Everything that owns the call (WebSocket, AudioContext, mic, all call state) lives in
@@ -111,6 +115,49 @@ function TraineeCall({ session }: { session: GateSession }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [callEnded]);
 
+  // ── Leaving mid-call ────────────────────────────────────────────────────────
+  // A call is "active" while the mic is on, the customer is speaking, or at least one turn has been exchanged and
+  // the call has not ended. Sidebar links / log out then ask first (LeaveGuardProvider); the browser asks before a
+  // tab close or reload. Confirming ends the call through the normal End call flow and waits for the feedback
+  // (saved by the backend like any ended call) before navigating. A live call is never resumed after leaving.
+  const callActive =
+    !callEnded && !generatingFeedback && (micStatus === "recording" || agentSpeaking || conversation.length > 0);
+  const callActiveRef = useRef<boolean>(false);
+  callActiveRef.current = callActive;
+  const latestCall = useRef({ endCall, status });
+  latestCall.current = { endCall, status };
+  const feedbackWaiters = useRef<Array<() => void>>([]);
+  useEffect(() => {
+    if (feedback) feedbackWaiters.current.splice(0).forEach((resolve) => resolve());
+  }, [feedback]);
+
+  useRegisterLeaveGuard({
+    isActive: () => callActiveRef.current,
+    leave: () => {
+      const { endCall: end, status: socketStatus } = latestCall.current;
+      // Not connected: call.end cannot be sent; the backend saves the call when it notices the socket closing.
+      if (socketStatus !== "connected") return Promise.resolve(false);
+      return new Promise<boolean>((resolve) => {
+        const timer = window.setTimeout(() => resolve(false), LEAVE_FEEDBACK_TIMEOUT_MS);
+        feedbackWaiters.current.push(() => {
+          window.clearTimeout(timer);
+          resolve(true);
+        });
+        end();
+      });
+    },
+  });
+
+  useEffect(() => {
+    if (!callActive) return;
+    const warn = (event: BeforeUnloadEvent) => {
+      event.preventDefault();
+      event.returnValue = ""; // the browser shows its own "Leave site?" prompt
+    };
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [callActive]);
+
   function handleStandardChange(id: string) {
     setScenarioId(id);
     setSelectedCustomScenario(null);
@@ -194,6 +241,9 @@ function TraineeCall({ session }: { session: GateSession }) {
               }
             >
               {errorBanner}
+              {errorBanner === MIC_DENIED_MESSAGE ? (
+                <span className="mt-1 block text-sm">{MIC_ALLOW_HINT}</span>
+              ) : null}
             </InlineAlert>
           ) : null}
 

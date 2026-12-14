@@ -8,6 +8,7 @@ import { RoleBadge } from "@/components/data/RoleBadge";
 import { EmptyState } from "@/components/feedback/EmptyState";
 import { AppShell } from "@/components/layout/AppShell";
 import { RouteGate } from "@/components/layout/RouteGate";
+import { useConversations } from "@/components/session/ConversationsProvider";
 import type { GateSession } from "@/components/layout/RouteGate";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -16,6 +17,7 @@ import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { authFetch } from "@/lib/api";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
 
@@ -57,7 +59,8 @@ function MessagesContent({ session }: { session: GateSession }) {
 
   // Contacts & conversations
   const [contacts, setContacts] = useState<Contact[]>([]);
-  const [conversations, setConversations] = useState<Conversation[]>([]);
+  // The conversation list and its 10 s poller live in ConversationsProvider (one shared source with the sidebar badge).
+  const { conversations, refresh: refreshConversations } = useConversations();
 
   // Active chat
   const [activeConversation, setActiveConversation] = useState<Conversation | null>(null);
@@ -76,28 +79,13 @@ function MessagesContent({ session }: { session: GateSession }) {
   // Below 1024px: list and chat are separate panes (list visible when true).
   const [showSidebar, setShowSidebar] = useState(true);
 
-  // Load conversations + contacts
-  const loadConversations = useCallback(async () => {
-    if (!authToken) return;
-    try {
-      const res = await fetch(`${API_BASE}/api/conversations`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      if (res.ok) {
-        const data = await res.json();
-        setConversations(data.conversations || []);
-      }
-    } catch {
-      // ignore
-    }
-  }, [authToken]);
+  // Reload the shared list (a reload that finished a moment ago is reused).
+  const loadConversations = useCallback(() => refreshConversations(5000), [refreshConversations]);
 
   const loadContacts = useCallback(async () => {
     if (!authToken) return;
     try {
-      const res = await fetch(`${API_BASE}/api/messages/contacts`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
+      const res = await authFetch(authToken, "/api/messages/contacts");
       if (res.ok) {
         const data = await res.json();
         setContacts(data.contacts || []);
@@ -129,9 +117,7 @@ function MessagesContent({ session }: { session: GateSession }) {
     if (!authToken || !activeConversation) return;
     const convId = activeConversation.id;
     try {
-      const res = await fetch(`${API_BASE}/api/conversations/${convId}/messages`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
+      const res = await authFetch(authToken, `/api/conversations/${convId}/messages`);
       if (res.ok) {
         const data = await res.json();
         if (activeIdRef.current !== convId) return;
@@ -159,14 +145,14 @@ function MessagesContent({ session }: { session: GateSession }) {
           headers: { Authorization: `Bearer ${authToken}` },
         });
         // Refresh conversation list to update unread counts
-        loadConversations();
+        void refreshConversations();
       } catch {
         // ignore
       }
     }
 
     markRead();
-  }, [authToken, activeConversation, loadConversations]);
+  }, [authToken, activeConversation, refreshConversations]);
 
   // Realtime subscription for new messages
   useEffect(() => {
@@ -210,13 +196,6 @@ function MessagesContent({ session }: { session: GateSession }) {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
-  // Poll conversations every 10s to update unread counts
-  useEffect(() => {
-    if (!authToken) return;
-    const interval = setInterval(loadConversations, 10000);
-    return () => clearInterval(interval);
-  }, [authToken, loadConversations]);
-
   // Auto-grow the composer (and reset it after sending).
   useEffect(() => {
     const el = composerRef.current;
@@ -247,7 +226,7 @@ function MessagesContent({ session }: { session: GateSession }) {
           });
           setMessageInput("");
         }
-        loadConversations(); // refresh last message
+        void refreshConversations(); // refresh last message
       }
     } catch {
       // ignore
@@ -268,7 +247,7 @@ function MessagesContent({ session }: { session: GateSession }) {
       });
       if (res.ok) {
         const data = await res.json();
-        await loadConversations();
+        await refreshConversations();
         // Find the conversation and activate it
         const conv = data.conversation;
         const emailMap = contacts.reduce((acc, c) => ({ ...acc, [c.user_id]: c.email }), {} as Record<string, string>);
@@ -305,7 +284,6 @@ function MessagesContent({ session }: { session: GateSession }) {
   const existingOtherIds = new Set(conversations.map((c) => c.otherUserId));
   const newContacts = contacts.filter((c) => !existingOtherIds.has(c.user_id));
 
-  const unreadTotal = conversations.reduce((sum, c) => sum + (c.unreadCount || 0), 0);
   const listLoading = loading;
 
   // Below 1024px the chat replaces the list; from 1024px both are always visible.
@@ -317,7 +295,6 @@ function MessagesContent({ session }: { session: GateSession }) {
       email={userEmail}
       organizationName={organizationName}
       authToken={authToken}
-      unreadMessages={unreadTotal}
       bleed
     >
       <div className="flex h-[calc(100dvh-3.5rem)] min-h-0 lg:h-dvh">

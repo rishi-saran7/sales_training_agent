@@ -23,3 +23,18 @@ export function formatStatus(status: string): string {
   const spaced = status.replace(/_/g, " ");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
+
+/** `format(value)` for a measured number, `null` (rendered as "—") when it was not measured. */
+export function mapNum(
+  value: number | null | undefined,
+  format: (value: number) => string
+): string | null {
+  return value === null || value === undefined || !Number.isFinite(value) ? null : format(value);
+}
+
+/** Human label for a speaking-rate band ("very_slow" -> "Very slow"). */
+export function paceText(label: string | null | undefined): string | undefined {
+  if (!label) return undefined;
+  const spaced = label.replace(/_/g, " ");
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}

@@ -1,3 +1,4 @@
+import { ScenarioName } from "@/components/data/ScenarioName"
 import { Download, Loader2 } from "lucide-react"
 
 import { Button } from "@/components/ui/button"
@@ -57,7 +58,7 @@ export function SessionHistory({ sessions, downloadingId, onDownload }: SessionH
           <TableBody>
             {sessions.map((session) => (
               <TableRow key={session.id}>
-                <TableCell className="font-medium text-foreground">{session.scenario}</TableCell>
+                <TableCell className="font-medium text-foreground"><ScenarioName scenario={session.scenario} /></TableCell>
                 <TableCell className="whitespace-nowrap text-text-secondary">
                   {formatDate(session.created_at)}
                 </TableCell>
@@ -84,7 +85,7 @@ export function SessionHistory({ sessions, downloadingId, onDownload }: SessionH
           >
             <div className="flex items-start justify-between gap-3">
               <p className="min-w-0 break-words text-base font-semibold text-foreground">
-                {session.scenario}
+                <ScenarioName scenario={session.scenario} />
               </p>
               <ScoreBadge score={session.overall_score} />
             </div>

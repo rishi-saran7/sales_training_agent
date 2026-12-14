@@ -26,6 +26,8 @@ import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
+import { useConversations } from "@/components/session/ConversationsProvider"
+import { useLeaveGuardContext } from "@/components/session/LeaveGuardProvider"
 import { useMediaQuery } from "@/hooks/useMediaQuery"
 import type { Role } from "@/hooks/useRole"
 import type { TraineeItem } from "@/lib/types"
@@ -101,8 +103,6 @@ export interface AppShellProps {
   /** Shown on the user card for trainees. */
   trainerEmail?: string
   authToken: string
-  /** Optional unread count badge on "Messages". */
-  unreadMessages?: number
   /** Trainees already loaded by the page; skips the "Report an issue" dialog's own fetch. */
   trainees?: TraineeItem[]
   /** Remove the page padding so the page can fill the frame (e.g. master-detail layouts). */
@@ -110,10 +110,14 @@ export interface AppShellProps {
 }
 
 interface SidebarContentProps extends Omit<AppShellProps, "children"> {
+  /** Unread count badge on "Messages" (from the shared conversations source). */
+  unreadMessages?: number
   pathname: string
   hash: string
   /** Fired when a nav link is chosen (closes the drawer, tracks hash-only navigation). */
   onNavigate: (item: NavItem) => void
+  /** Closes the mobile drawer (used before a "leave this call?" confirmation opens). */
+  onCloseDrawer: () => void
   onReport: () => void
 }
 
@@ -136,12 +140,24 @@ function SidebarContent({
   pathname,
   hash,
   onNavigate,
+  onCloseDrawer,
   onReport,
 }: SidebarContentProps) {
   const router = useRouter()
+  const { attemptNavigation, isGuardActive } = useLeaveGuardContext()
   const [loggingOut, setLoggingOut] = useState(false)
   const items = role === "unknown" ? null : NAV[role]
   const canReport = role === "trainee" || role === "trainer"
+
+  function handleLogoutClick() {
+    // Logging out mid-call also leaves the call: ask first, end + save it, then log out.
+    if (isGuardActive()) {
+      onCloseDrawer()
+      attemptNavigation(() => void handleLogout())
+      return
+    }
+    void handleLogout()
+  }
 
   async function handleLogout() {
     if (loggingOut) return
@@ -173,7 +189,21 @@ function SidebarContent({
                 <li key={item.label}>
                   <Link
                     href={hrefOf(item)}
-                    onClick={() => onNavigate(item)}
+                    onClick={(event) => {
+                      const modified = event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0
+                      const samePage = item.path === pathname && !item.hash
+                      if (modified || samePage || !isGuardActive()) {
+                        onNavigate(item)
+                        return
+                      }
+                      // A live call is open: confirm before leaving (the call is ended and saved first).
+                      event.preventDefault()
+                      onCloseDrawer()
+                      attemptNavigation(() => {
+                        onNavigate(item)
+                        router.push(hrefOf(item))
+                      })
+                    }}
                     aria-current={active ? "page" : undefined}
                     className={cn(
                       "flex min-h-11 items-center gap-3 rounded-lg px-3 text-base font-medium transition-colors",
@@ -242,7 +272,7 @@ function SidebarContent({
         <Button
           variant="outline"
           className="w-full justify-start gap-3"
-          onClick={handleLogout}
+          onClick={handleLogoutClick}
           disabled={loggingOut}
         >
           <LogOut aria-hidden="true" />
@@ -267,11 +297,12 @@ export function AppShell({
   organizationName,
   trainerEmail,
   authToken,
-  unreadMessages,
   trainees,
   bleed = false,
 }: AppShellProps) {
   const pathname = usePathname()
+  // One shared source for the unread badge (the provider owns the only poller).
+  const { unreadTotal: unreadMessages } = useConversations()
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
   const [hash, setHash] = useState("")
@@ -312,6 +343,7 @@ export function AppShell({
     pathname,
     hash,
     onNavigate: handleNavigate,
+    onCloseDrawer: () => setDrawerOpen(false),
   }
 
   return (

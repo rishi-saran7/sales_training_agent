@@ -48,10 +48,12 @@ export function TeamBarChart({
 
   const rows = useMemo(
     () =>
-      members.map((member) => ({
-        name: member.email,
-        avgOverallScore: Number(member.avgOverallScore.toFixed(2)),
-      })),
+      members
+        .filter((member) => member.avgOverallScore !== null && member.avgOverallScore !== undefined)
+        .map((member) => ({
+          name: member.email,
+          avgOverallScore: Number(Number(member.avgOverallScore).toFixed(2)),
+        })),
     [members]
   )
 

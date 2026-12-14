@@ -56,6 +56,17 @@ LLM_EFFORT_FEEDBACK=low              # end-of-call feedback (JSON)
 - Requests use `max_completion_tokens`. For models whose name starts with `gpt-5` or `gpt-6`, `temperature` is omitted and `reasoning_effort` is sent; other models keep `temperature` and never receive `reasoning_effort`.
 - The first LLM response logs the model id the provider actually used; a warning is logged if it differs from `LLM_MODEL`.
 
+### Rate limiting (optional)
+```bash
+RATE_LIMIT_WINDOW_MS=900000          # window for every limiter, default 900000 (15 min)
+RATE_LIMIT_API_MAX=600               # all /api/* requests per user per window, default 600
+RATE_LIMIT_AUTH_MAX=20               # /api/auth/* per IP per window, default 20
+RATE_LIMIT_HEAVY_MAX=30              # /api/analytics and /api/report per user per window, default 30
+```
+- `/api/*` and heavy limits are keyed by the authenticated user id (valid `Authorization: Bearer` token); requests without a valid token fall back to the client IP. The auth limiter stays IP-keyed.
+- `GET /health` and `GET /api/health` are exempt.
+- Responses carry standard `RateLimit-*` headers; a rejected request returns HTTP 429 with `Retry-After` (seconds). These headers are exposed to the browser through CORS and the frontend retries 429s (up to 3 times, honoring `Retry-After`).
+
 ## Notes
 - The backend sends a simple `agent_connected` JSON message on each WebSocket connection.
 - Future work (not implemented here): audio capture, speech-to-text, AI responses, reconnection/backoff strategies.

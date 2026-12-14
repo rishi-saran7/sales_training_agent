@@ -36,3 +36,10 @@ export const SCENARIOS = [
     description: "Busy prospect with low interest and short attention span.",
   },
 ];
+
+/** Shown when the microphone cannot be used. Same wording the call screen has always used. */
+export const MIC_DENIED_MESSAGE =
+  "Microphone access failed. Please check your browser permissions and try again.";
+/** Short instructions that accompany MIC_DENIED_MESSAGE. */
+export const MIC_ALLOW_HINT =
+  "How to allow: click the icon to the left of the web address → Site settings → Microphone → Allow, then press Start speaking again.";

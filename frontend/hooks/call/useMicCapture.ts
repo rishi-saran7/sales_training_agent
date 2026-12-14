@@ -10,9 +10,11 @@ import {
   BARGE_IN_ENERGY_THRESHOLD,
   BARGE_IN_HITS_REQUIRED,
   CHUNK_DURATION_MS,
+  MIC_DENIED_MESSAGE,
   TARGET_SAMPLE_RATE,
 } from "./constants";
 import type { CallRefs } from "./types";
+import { useMicPermission } from "./useMicPermission";
 
 export interface UseMicCaptureParams {
   refs: Pick<
@@ -93,12 +95,46 @@ export function useMicCapture({
     micStatusRef.current = micStatus;
   }, [micStatus]);
 
+  // Live microphone permission (Part D). A reading of "denied" is acted on at Start (below) and when the user flips
+  // the setting while the page is open: block -> stop any recording and show the error; allow -> clear that error.
+  const { permission, permissionRef, changedLive } = useMicPermission();
+  useEffect(() => {
+    if (!changedLive) return;
+    if (permission === "denied") {
+      if (micStatusRef.current === "recording") void stopRecording();
+      setMicStatus("error");
+      setErrorBanner(MIC_DENIED_MESSAGE);
+    } else {
+      setErrorBanner((current) => (current === MIC_DENIED_MESSAGE ? "" : current));
+      setMicStatus((current) => (current === "error" ? "idle" : current));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [permission, changedLive]);
+
   async function startRecording(options: StartRecordingOptions = {}) {
     const { allowImmediateInterrupt = true } = options;
     if (micStatus === "recording") return;
     if (!socketRef.current || socketRef.current.readyState !== WebSocket.OPEN) {
       setErrorBanner("Not connected to the server. Reconnecting...");
       return;
+    }
+
+    // Blocked in the browser: say so right away and do not even call getUserMedia. (Read from the live ref, not an
+    // await, so the click's user gesture is still intact for the AudioContext below.)
+    if (permissionRef.current === "denied") {
+      setMicStatus("error");
+      setErrorBanner(MIC_DENIED_MESSAGE);
+      return;
+    }
+
+    // Never reuse a previous recording: release anything left over before asking for a fresh stream.
+    if (recordingRef.current) {
+      const stale = recordingRef.current;
+      recordingRef.current = null;
+      stale.mediaStream.getTracks().forEach((track) => track.stop());
+      stale.audioContext.close().catch(() => {
+        /* already closed */
+      });
     }
 
     await enableAudio();
@@ -131,11 +167,15 @@ export function useMicCapture({
       console.log("[audio] AudioContext resumed");
     }
 
+    // Declared outside the try so a failure half-way (e.g. the worklet cannot load) still releases the microphone.
+    let mediaStream: MediaStream | null = null;
+    let audioContext: AudioContext | null = null;
     try {
-      const mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // A fresh stream for every recording start.
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
 
       // Use AudioWorklet for low-latency processing; it stays on the audio rendering thread.
-      const audioContext = new AudioContext();
+      audioContext = new AudioContext();
       await audioContext.audioWorklet.addModule("/audio-worklet.js");
 
       const sourceNode = audioContext.createMediaStreamSource(mediaStream);
@@ -223,8 +263,12 @@ export function useMicCapture({
       setPartialTranscript(""); // Clear previous partial transcript when starting new recording.
     } catch (error) {
       console.error("Unable to start microphone capture", error);
+      mediaStream?.getTracks().forEach((track) => track.stop());
+      audioContext?.close().catch(() => {
+        /* already closed */
+      });
       setMicStatus("error");
-      setErrorBanner("Microphone access failed. Please check your browser permissions and try again.");
+      setErrorBanner(MIC_DENIED_MESSAGE);
     }
   }
 

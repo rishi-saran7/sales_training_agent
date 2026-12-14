@@ -12,9 +12,42 @@
 
 // ── Regex dictionaries ──────────────────────────────────────────────────────
 
-const QUESTION_STARTERS = /^(who|what|when|where|why|how|is|are|do|does|did|can|could|would|will|shall|should|have|has|had|may|might)\b/i;
+// Hesitation sounds (um, uh, er, ah, hmm). Read from the TEXT of the transcript (Deepgram runs with filler_words=true,
+// so these tokens are present in its transcript text; word-level data is only used for timing).
+const HESITATION_REGEX = /\b(um|uh|uhh|umm|hmm|hm|er|erm|ah|ahh)\b/gi;
 
-const FILLER_WORDS = /\b(um|uh|uhh|umm|hmm|hm|like|you know|i mean|basically|actually|literally|sort of|kind of|right|okay so|so yeah)\b/gi;
+// Discourse fillers (words that pad speech). Hesitation sounds are matched by HESITATION_REGEX above, never here, so
+// every disfluency token is counted exactly once: filler_word_count = hesitation sounds + discourse fillers.
+const FILLER_WORDS = /\b(like|you know|i mean|basically|actually|literally|sort of|kind of|okay so|so yeah)\b/gi;
+
+// "like" / "kind of" / "sort of" are only fillers when they are not doing real grammatical work.
+const LIKE_PREV_EXCLUDE = new Set([
+  'i', 'we', 'you', 'they', 'would', 'do', "don't", 'does', "doesn't", 'did', "didn't", 'really', 'also', 'just',
+  'looks', 'look', 'looked', 'feels', 'feel', 'felt', 'sounds', 'sound', 'seems', 'seem', 'something', 'anything',
+  'nothing', 'everything', 'someone', 'anyone', 'more', 'much', 'such', 'very', 'quite', 'exactly', 'things', 'people',
+]);
+const LIKE_NEXT_EXCLUDE = new Set([
+  'to', 'this', 'that', 'the', 'a', 'an', 'it', 'me', 'him', 'her', 'us', 'them', 'you', 'my', 'your', 'our', 'their',
+  'those', 'these', 'how', 'what', 'i', 'we', 'they', 'he', 'she',
+]);
+const KIND_PREV_EXCLUDE = new Set([
+  'what', 'which', 'this', 'that', 'these', 'those', 'a', 'an', 'any', 'some', 'every', 'no', 'the', 'same', 'another',
+  'different', 'other', 'whatever', 'one', 'all', 'of',
+]);
+
+// ── Question detection ──────────────────────────────────────────────────────
+// Speech-to-text punctuation is unreliable ("?" is often missing), so a question is also recognised from its shape:
+// an auxiliary verb followed by a subject ("do you …", "would they …"), or a wh-word that opens the clause.
+// Counted per QUESTION (clause), not per turn.
+const AUX = '(?:do|does|did|can|could|would|will|shall|should|have|has|had|may|might|is|are|was|were|am)';
+const SUBJECT = '(?:you|your|we|they|it|he|she|i|there|that|this|these|those|the|a|an|my|our|anyone|anybody|someone)';
+const AUX_INVERSION = new RegExp(`^${AUX}\\s+${SUBJECT}\\b`, 'i');
+const WH_OPENER = /^(?:what|why|how)\b/i;
+const WH_RELATIVE_SAFE = new RegExp(`^(?:when|where|who|whom|whose|which)\\s+${AUX}\\b`, 'i');
+const ABOUT_QUESTION = /^(?:what|how) about\b/i;
+// Leading discourse markers that hide the real start of a sentence ("Uh, so do you…").
+const LEADING_MARKERS = /^(?:(?:uh+|um+|umm|er+m?|ah+|hmm+|hm+|so|and|but|well|okay|ok|yeah|yes|now|then|alright|right|please|like)\b[\s,.\-]*)+/i;
+const CLAUSE_SPLIT = /[,;:]\s+|\s+(?:and|so|but|because)\s+/i;
 
 const OBJECTION_KEYWORDS = /\b(too expensive|too costly|can't afford|budget|out of budget|over budget|not worth|not interested|no need|don't need|already have|competitor|cheaper|better option|think about it|not sure|need to discuss|talk to my|check with|come back later|not the right time|not a priority|too risky|concerned about)\b/i;
 
@@ -39,13 +72,75 @@ function countMatches(text, regex) {
   return matches ? matches.length : 0;
 }
 
-function containsQuestion(text) {
-  if (!text) return false;
-  // Contains a question mark or starts with a question word
-  if (text.includes('?')) return true;
-  // Check each sentence for question starters
-  const sentences = text.split(/[.!?]+/).filter(Boolean);
-  return sentences.some((s) => QUESTION_STARTERS.test(s.trim()));
+/** Number of hesitation sounds (um, uh, er, hmm …) in `text`. */
+function countHesitations(text) {
+  return countMatches(text, HESITATION_REGEX);
+}
+
+/** The word just before / just after a match, lower-cased (apostrophes kept), plus whether punctuation sets it off. */
+function neighbours(text, index, length) {
+  const before = text.slice(0, index);
+  const after = text.slice(index + length);
+  const prev = (before.match(/([A-Za-z']+)\W*$/) || [])[1];
+  const next = (after.match(/^\W*([A-Za-z']+)/) || [])[1];
+  return {
+    prev: prev ? prev.toLowerCase() : '',
+    next: next ? next.toLowerCase() : '',
+    setOff: /[,.;:?!]\s*$/.test(before) || /^\s*[,.;:?!]/.test(after),
+  };
+}
+
+/** Number of discourse fillers (like, you know, I mean, basically, …) in `text`; see the guards above. */
+function countDiscourseFillers(text) {
+  if (!text) return 0;
+  let count = 0;
+  for (const match of text.matchAll(FILLER_WORDS)) {
+    const word = match[0].toLowerCase();
+    if (word === 'like' || word === 'kind of' || word === 'sort of') {
+      const { prev, next, setOff } = neighbours(text, match.index, match[0].length);
+      if (!setOff) {
+        if (word === 'like' && (LIKE_PREV_EXCLUDE.has(prev) || prev.endsWith("'d") || LIKE_NEXT_EXCLUDE.has(next))) continue;
+        if (word !== 'like' && KIND_PREV_EXCLUDE.has(prev)) continue;
+      }
+    }
+    count += 1;
+  }
+  return count;
+}
+
+function isQuestionClause(clause, isFirst) {
+  const trimmed = clause.trim();
+  if (!trimmed) return false;
+  if (isFirst) {
+    const bare = trimmed.replace(LEADING_MARKERS, '');
+    return (
+      AUX_INVERSION.test(bare) ||
+      WH_OPENER.test(bare) ||
+      WH_RELATIVE_SAFE.test(bare) ||
+      ABOUT_QUESTION.test(bare)
+    );
+  }
+  const bare = trimmed.replace(LEADING_MARKERS, '');
+  return AUX_INVERSION.test(bare) || ABOUT_QUESTION.test(bare) || /^(?:what|how|why)\s+(?:do|does|did|is|are|would|can|could|will)\b/i.test(bare);
+}
+
+/**
+ * Number of questions in `text` (not the number of turns containing one). A sentence ending in "?" counts at least
+ * once; otherwise each clause that has the shape of a question counts once.
+ */
+function countQuestions(text) {
+  if (!text) return 0;
+  let total = 0;
+  for (const sentence of text.split(/(?<=[.!?])\s+/).map((part) => part.trim()).filter(Boolean)) {
+    const clauses = sentence.replace(/[?!.]+$/, '').split(CLAUSE_SPLIT);
+    let found = 0;
+    clauses.forEach((clause, index) => {
+      if (isQuestionClause(clause, index === 0)) found += 1;
+    });
+    if (found === 0 && sentence.endsWith('?')) found = 1;
+    total += found;
+  }
+  return total;
 }
 
 function extractSentences(text) {
@@ -82,13 +177,18 @@ function computeMetrics({ conversation, callDurationMs, interruptionCount, turnT
   const talkRatio = totalWords > 0 ? Number((userWords / totalWords).toFixed(3)) : 0;
 
   // ── Question Metrics ──────────────────────────────────────────
-  const userQuestions = userTurns.filter((t) => containsQuestion(t.content)).length;
-  const assistantQuestions = assistantTurns.filter((t) => containsQuestion(t.content)).length;
+  const userQuestions = userTurns.reduce((sum, t) => sum + countQuestions(t.content), 0);
+  const assistantQuestions = assistantTurns.reduce((sum, t) => sum + countQuestions(t.content), 0);
 
   // ── Filler Words ──────────────────────────────────────────────
   const userText = userTurns.map((t) => t.content).join(' ');
-  const fillerWordCount = countMatches(userText, FILLER_WORDS);
+  // Every disfluency token is counted exactly once: hesitation sounds (um/uh/er/ah/hmm) + discourse fillers
+  // (like, you know, I mean, …). The two parts are also returned so the UI can show the split.
+  const hesitationSoundCount = countHesitations(userText);
+  const discourseFillerCount = countDiscourseFillers(userText);
+  const fillerWordCount = hesitationSoundCount + discourseFillerCount;
   const fillerWordRate = userWords > 0 ? Number((fillerWordCount / userWords * 100).toFixed(1)) : 0;
+  const disfluencyRate = fillerWordRate; // the engagement score is penalised by the same combined rate
 
   // ── Turn Length Distribution (user only) ──────────────────────
   const userTurnLengths = userTurns.map((t) => wordCount(t.content));
@@ -132,13 +232,14 @@ function computeMetrics({ conversation, callDurationMs, interruptionCount, turnT
     userQuestions,
     totalUserTurns: userTurns.length,
     rapportPhrases,
-    fillerWordRate,
+    fillerWordRate: disfluencyRate,
     closingAttempted,
     avgTurnLength,
     interruptionCount,
   });
 
-  // ── Pace (words per minute, user) ─────────────────────────────
+  // ── Pace (whole call): trainee words / total call minutes. Includes the customer's speaking time and every
+  // silence, so it is NOT the speaking rate; see voiceMetrics.speaking_rate_wpm for words per minute of talking.
   const callDurationMin = callDurationMs / 60000;
   const userWordsPerMinute = callDurationMin > 0
     ? Math.round(userWords / callDurationMin)
@@ -154,6 +255,8 @@ function computeMetrics({ conversation, callDurationMs, interruptionCount, turnT
     customer_questions_asked: assistantQuestions,
     filler_word_count: fillerWordCount,
     filler_word_rate: fillerWordRate,
+    hesitation_sound_count: hesitationSoundCount,
+    discourse_filler_count: discourseFillerCount,
     avg_turn_length: avgTurnLength,
     longest_monologue: longestMonologue,
     interruption_count: interruptionCount || 0,
@@ -222,84 +325,79 @@ function computeEngagementScore({
 }
 
 /**
- * Aggregate conversation_metrics across multiple sessions for analytics views.
- *
- * @param {Array<Object>} metricsList – array of conversation_metrics objects
- * @returns {Object} aggregated averages
+ * Mean of the numeric values of `key`, ignoring sessions where it is missing (null / undefined / not a number).
+ * Returns { value, n }: `value` is null when no session has the field (so the UI shows "—", never 0).
  */
-function aggregateMetrics(metricsList) {
-  if (!metricsList || metricsList.length === 0) {
-    return null;
-  }
-
-  const count = metricsList.length;
-  const sums = {
-    talk_ratio: 0,
-    user_questions_asked: 0,
-    customer_questions_asked: 0,
-    filler_word_count: 0,
-    filler_word_rate: 0,
-    avg_turn_length: 0,
-    longest_monologue: 0,
-    interruption_count: 0,
-    engagement_score: 0,
-    user_words_per_minute: 0,
-    rapport_building_phrases: 0,
-  };
-
-  let latencySum = 0;
-  let latencyCount = 0;
-  let objectionSessions = 0;
-  let pricingSessions = 0;
-  let competitorSessions = 0;
-  let closingSessions = 0;
-  let customerObjectionSessions = 0;
-
-  for (const m of metricsList) {
-    if (!m) continue;
-    sums.talk_ratio += m.talk_ratio || 0;
-    sums.user_questions_asked += m.user_questions_asked || 0;
-    sums.customer_questions_asked += m.customer_questions_asked || 0;
-    sums.filler_word_count += m.filler_word_count || 0;
-    sums.filler_word_rate += m.filler_word_rate || 0;
-    sums.avg_turn_length += m.avg_turn_length || 0;
-    sums.longest_monologue += m.longest_monologue || 0;
-    sums.interruption_count += m.interruption_count || 0;
-    sums.engagement_score += m.engagement_score || 0;
-    sums.user_words_per_minute += m.user_words_per_minute || 0;
-    sums.rapport_building_phrases += m.rapport_building_phrases || 0;
-
-    if (m.avg_response_latency_ms != null) {
-      latencySum += m.avg_response_latency_ms;
-      latencyCount += 1;
+function meanOf(list, key, digits) {
+  let sum = 0;
+  let n = 0;
+  for (const item of list) {
+    const raw = item ? item[key] : undefined;
+    if (typeof raw === 'number' && Number.isFinite(raw)) {
+      sum += raw;
+      n += 1;
     }
-    if (m.objection_detected) objectionSessions++;
-    if (m.pricing_discussed) pricingSessions++;
-    if (m.competitor_mentioned) competitorSessions++;
-    if (m.closing_attempted) closingSessions++;
-    if (m.customer_raised_objection) customerObjectionSessions++;
   }
-
-  return {
-    avg_talk_ratio: Number((sums.talk_ratio / count).toFixed(3)),
-    avg_user_questions: Number((sums.user_questions_asked / count).toFixed(1)),
-    avg_customer_questions: Number((sums.customer_questions_asked / count).toFixed(1)),
-    avg_filler_word_count: Number((sums.filler_word_count / count).toFixed(1)),
-    avg_filler_word_rate: Number((sums.filler_word_rate / count).toFixed(1)),
-    avg_turn_length: Number((sums.avg_turn_length / count).toFixed(1)),
-    avg_longest_monologue: Number((sums.longest_monologue / count).toFixed(1)),
-    avg_interruption_count: Number((sums.interruption_count / count).toFixed(1)),
-    avg_engagement_score: Number((sums.engagement_score / count).toFixed(1)),
-    avg_response_latency_ms: latencyCount > 0 ? Math.round(latencySum / latencyCount) : null,
-    avg_words_per_minute: Math.round(sums.user_words_per_minute / count),
-    avg_rapport_phrases: Number((sums.rapport_building_phrases / count).toFixed(1)),
-    objection_session_pct: Number(((objectionSessions / count) * 100).toFixed(0)),
-    pricing_session_pct: Number(((pricingSessions / count) * 100).toFixed(0)),
-    competitor_session_pct: Number(((competitorSessions / count) * 100).toFixed(0)),
-    closing_session_pct: Number(((closingSessions / count) * 100).toFixed(0)),
-    customer_objection_pct: Number(((customerObjectionSessions / count) * 100).toFixed(0)),
-    total_sessions: count,
-  };
+  if (n === 0) return { value: null, n: 0 };
+  const mean = sum / n;
+  return { value: digits === 0 ? Math.round(mean) : Number(mean.toFixed(digits)), n };
 }
 
-module.exports = { computeMetrics, aggregateMetrics };
+/** Share (0-100) of the sessions that HAVE the flag recorded in which it is true. */
+function percentOf(list, key) {
+  let have = 0;
+  let yes = 0;
+  for (const item of list) {
+    if (item && typeof item[key] === 'boolean') {
+      have += 1;
+      if (item[key]) yes += 1;
+    }
+  }
+  return have === 0 ? null : Number(((yes / have) * 100).toFixed(0));
+}
+
+/**
+ * Aggregate conversation_metrics across multiple sessions for analytics views.
+ * Every average uses only the sessions that actually have that field (older sessions may lack some), and
+ * `session_counts` says how many sessions each average is based on.
+ *
+ * @param {Array<Object>} metricsList – array of conversation_metrics objects
+ * @returns {Object|null} aggregated averages
+ */
+function aggregateMetrics(metricsList) {
+  const list = (metricsList || []).filter(Boolean);
+  if (list.length === 0) return null;
+
+  const fields = {
+    avg_talk_ratio: ['talk_ratio', 3],
+    avg_user_questions: ['user_questions_asked', 1],
+    avg_customer_questions: ['customer_questions_asked', 1],
+    avg_filler_word_count: ['filler_word_count', 1],
+    avg_filler_word_rate: ['filler_word_rate', 1],
+    avg_turn_length: ['avg_turn_length', 1],
+    avg_longest_monologue: ['longest_monologue', 1],
+    avg_interruption_count: ['interruption_count', 1],
+    avg_engagement_score: ['engagement_score', 1],
+    avg_response_latency_ms: ['avg_response_latency_ms', 0],
+    avg_words_per_minute: ['user_words_per_minute', 0],
+    avg_rapport_phrases: ['rapport_building_phrases', 1],
+  };
+
+  const out = {};
+  const sessionCounts = {};
+  for (const [outKey, [inKey, digits]] of Object.entries(fields)) {
+    const { value, n } = meanOf(list, inKey, digits);
+    out[outKey] = value;
+    sessionCounts[outKey] = n;
+  }
+  out.objection_session_pct = percentOf(list, 'objection_detected');
+  out.pricing_session_pct = percentOf(list, 'pricing_discussed');
+  out.competitor_session_pct = percentOf(list, 'competitor_mentioned');
+  out.closing_session_pct = percentOf(list, 'closing_attempted');
+  out.customer_objection_pct = percentOf(list, 'customer_raised_objection');
+  out.total_sessions = list.length;
+  out.session_counts = sessionCounts;
+  return out;
+}
+
+module.exports = { computeMetrics, aggregateMetrics, countQuestions, countHesitations, countDiscourseFillers, meanOf, percentOf };

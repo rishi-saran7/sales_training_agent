@@ -276,7 +276,9 @@ function setupWebsocket(server) {
 
     // ── Voice / audio intelligence tracking ─────────────────────
     let speakingSegments = []; // {startMs, endMs, samples, sampleRate}
-    let sttEvents = [];        // {text, timestamp, confidence}
+    let sttEvents = [];        // {text, timestamp, confidence, streamId, turn, words:[{word,start,end}]}
+    let streamSeq = 0;         // increments every time the mic stream (re)starts: Deepgram word times are per stream
+    let utteranceSeq = 0;      // increments every time a finished utterance is handed to the LLM queue
 
     function resetConversationForScenario(scenario) {
       conversation = [
@@ -554,6 +556,7 @@ function setupWebsocket(server) {
     function queueTranscript(text) {
       const cleaned = (text || '').trim();
       if (!cleaned) return;
+      utteranceSeq += 1; // word timestamps are grouped per utterance (see voiceMetrics.analyzeWordTimeline)
       if (llmInFlight) {
         pendingTranscript = pendingTranscript ? `${pendingTranscript} ${cleaned}` : cleaned;
         return;
@@ -562,6 +565,20 @@ function setupWebsocket(server) {
       handleFinalTranscript(cleaned);
     }
     // TODO: Add end-of-call feedback summarization once call termination flow exists.
+
+    // The mic may still be open when the call ends (End call is pressed while recording; the client's
+    // user.audio.end only follows after it has torn the audio graph down, i.e. AFTER call.end). Without this the
+    // open recording span was never stored and every voice figure came out as 0.
+    function finalizeOpenSegment() {
+      if (!streamState.active || !streamState.startedAt) return;
+      speakingSegments.push({
+        startMs: streamState.startedAt,
+        endMs: Date.now(),
+        samples: streamState.totalSamples,
+        sampleRate: streamState.sampleRate,
+      });
+      Object.assign(streamState, createStreamState());
+    }
 
     async function generateCallFeedback() {
       const callDurationMs = Date.now() - callStartTime;
@@ -768,8 +785,32 @@ function setupWebsocket(server) {
         deepgramClient.close();
         deepgramClient = null;
       }
-      currentUserId = null;
+      if (silenceTimer) {
+        clearTimeout(silenceTimer);
+        silenceTimer = null;
+      }
       log.info(`[ws] Client disconnected${clientAddress ? ` from ${clientAddress}` : ''}`);
+
+      // The page was left, the tab closed or the connection dropped in the middle of a call. If the trainee and the
+      // customer had exchanged at least one turn and no feedback has been produced yet, generate and save it now,
+      // exactly like a normal End call (call.end sets callEnded first, so an ended call is never saved twice).
+      const exchangedTurn =
+        conversation.some((msg) => msg.role === 'user') && conversation.some((msg) => msg.role === 'assistant');
+      if (callEnded || !exchangedTurn) {
+        currentUserId = null;
+        return;
+      }
+      log.info('[ws] Call interrupted by disconnect; generating feedback and saving the session');
+      callEnded = true;
+      interrupted = true;
+      ttsSessionId += 1;
+      agentSpeakingState = false;
+      finalizeOpenSegment();
+      generateCallFeedback()
+        .catch((err) => log.error('[ws] Feedback after disconnect failed:' + (err && err.message ? err.message : err)))
+        .finally(() => {
+          currentUserId = null;
+        });
     });
 
     // TODO: In later phases, route incoming trainee audio/text to AI logic.
@@ -879,6 +920,7 @@ function setupWebsocket(server) {
             }
             coachHintSentForTurn = false;
             streamState.active = true;
+            streamSeq += 1;
             streamState.sampleRate = typeof parsed.sampleRate === 'number' ? parsed.sampleRate : null;
             streamState.totalSamples = 0;
             streamState.startedAt = Date.now();
@@ -927,6 +969,9 @@ function setupWebsocket(server) {
                     text: data.text || '',
                     timestamp: Date.now(),
                     confidence: data.confidence != null ? data.confidence : null,
+                    streamId: streamSeq,
+                    turn: utteranceSeq,
+                    words: Array.isArray(data.words) ? data.words : [],
                   });
 
                   // Accumulate transcript and reset silence timer.
@@ -1124,6 +1169,7 @@ function setupWebsocket(server) {
             clearTimeout(silenceTimer);
             silenceTimer = null;
           }
+          finalizeOpenSegment();
           generateCallFeedback();
           break;
         }
@@ -1151,6 +1197,8 @@ function setupWebsocket(server) {
           lastUserTurnEndTime = null;
           speakingSegments = [];
           sttEvents = [];
+          streamSeq = 0;
+          utteranceSeq = 0;
           if (deepgramClient) {
             deepgramClient.close();
             deepgramClient = null;

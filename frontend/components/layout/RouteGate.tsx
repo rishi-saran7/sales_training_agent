@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation"
 import { BrandLoader } from "@/components/layout/BrandLoader"
 import { ErrorState } from "@/components/feedback/ErrorState"
 import { useAuthSession } from "@/hooks/useAuthSession"
+import { RATE_LIMIT_MESSAGE } from "@/lib/api"
 import { useRole } from "@/hooks/useRole"
 import type { Role } from "@/hooks/useRole"
 
@@ -36,7 +37,7 @@ export interface RouteGateProps {
  * only for an authenticated user whose role is allowed here. Nothing of the page (markup, effects,
  * sockets, data fetches) exists before that point.
  *
- * - no session            -> loader; `useAuthSession` sends the user to /login
+ * - no session            -> loader; this gate sends the user to /login
  * - role lookup running   -> loader
  * - role lookup failed    -> error state with a retry (never a guess, never a half-rendered page)
  * - role not allowed      -> loader; replaced by `redirects[role]`
@@ -44,7 +45,12 @@ export interface RouteGateProps {
 export function RouteGate({ allow, redirects, children }: RouteGateProps) {
   const router = useRouter()
   const { authToken, authTokenRef, authEmail, userId, authLoading } = useAuthSession()
-  const { role, organizationName, loading: roleLoading, refetch } = useRole(authToken)
+  const { role, organizationName, loading: roleLoading, error: roleError, refetch } = useRole()
+
+  const signedOut = !authLoading && !authToken
+  useEffect(() => {
+    if (signedOut) router.push("/login")
+  }, [signedOut, router])
 
   const redirectTo =
     !authLoading && authToken && !roleLoading && role !== "unknown" && !allow.includes(role)
@@ -60,12 +66,17 @@ export function RouteGate({ allow, redirects, children }: RouteGateProps) {
   }
   if (roleLoading) return <BrandLoader label="Checking your account…" />
   if (role === "unknown") {
+    const rateLimited = roleError === "rate_limited"
     return (
       <div className="flex min-h-dvh items-center justify-center bg-background px-4">
         <ErrorState
           className="w-full max-w-md"
-          title="Couldn't verify your account"
-          message="We couldn't reach the server to check your access. Check your connection and try again."
+          title={rateLimited ? RATE_LIMIT_MESSAGE : "Couldn't verify your account"}
+          message={
+            rateLimited
+              ? "The server is asking us to slow down. We'll try again automatically in a few seconds."
+              : "We couldn't reach the server to check your access. Check your connection and try again."
+          }
           onRetry={refetch}
         />
       </div>

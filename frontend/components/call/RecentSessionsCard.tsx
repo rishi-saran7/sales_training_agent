@@ -1,5 +1,7 @@
 "use client"
 
+import { ScenarioName } from "@/components/data/ScenarioName"
+import { scenarioDisplayText } from "@/lib/scenarioName"
 import { useState } from "react"
 import { Download, Loader2 } from "lucide-react"
 
@@ -76,8 +78,8 @@ export function RecentSessionsCard({
                 <li key={session.id} className="flex items-center gap-3 py-3">
                   <ScoreBadge score={session.overall_score} className="min-w-11 justify-center" />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate text-base font-medium text-foreground" title={session.scenario}>
-                      {session.scenario}
+                    <p className="text-base font-medium text-foreground">
+                      <ScenarioName scenario={session.scenario} truncate />
                     </p>
                     <p className="truncate text-sm text-text-secondary">
                       {session.created_at ? formatDate(session.created_at) : "Unknown"} ·{" "}
@@ -87,7 +89,7 @@ export function RecentSessionsCard({
                   <Button
                     variant="ghost"
                     size="icon"
-                    aria-label={`Download report for ${session.scenario}`}
+                    aria-label={`Download report for ${scenarioDisplayText(session.scenario)}`}
                     onClick={() => handleDownload(session.id)}
                     disabled={downloadingId === session.id}
                   >

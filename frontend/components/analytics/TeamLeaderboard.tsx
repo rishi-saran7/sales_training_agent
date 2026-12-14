@@ -14,6 +14,11 @@ const viewLinkClass =
   "inline-flex min-h-11 items-center gap-1 whitespace-nowrap rounded-md px-2 text-base font-semibold text-primary underline-offset-4 hover:underline md:min-h-9"
 
 /** Ranked table (>= 768px) / card list (below). Scores show one decimal. */
+/** One decimal, or "—" for a trainee with no scored session (never a 0 that looks like a real score). */
+function orDash(value: number | null): string {
+  return value === null || value === undefined ? "—" : value.toFixed(1)
+}
+
 export function TeamLeaderboard({ members }: TeamLeaderboardProps) {
   return (
     <>
@@ -45,13 +50,13 @@ export function TeamLeaderboard({ members }: TeamLeaderboardProps) {
                   <ScoreBadge score={member.avgOverallScore} digits={1} />
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {member.avgObjectionHandling.toFixed(1)}
+                  {orDash(member.avgObjectionHandling)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {member.avgCommunicationClarity.toFixed(1)}
+                  {orDash(member.avgCommunicationClarity)}
                 </TableCell>
                 <TableCell className="text-right tabular-nums">
-                  {member.avgConfidence.toFixed(1)}
+                  {orDash(member.avgConfidence)}
                 </TableCell>
                 <TableCell className="text-right">
                   <Link
@@ -84,9 +89,9 @@ export function TeamLeaderboard({ members }: TeamLeaderboardProps) {
             <dl className="grid grid-cols-2 gap-x-4 gap-y-2 text-sm min-[480px]:grid-cols-4">
               {[
                 ["Sessions", String(member.sessionCount)],
-                ["Objection", member.avgObjectionHandling.toFixed(1)],
-                ["Clarity", member.avgCommunicationClarity.toFixed(1)],
-                ["Confidence", member.avgConfidence.toFixed(1)],
+                ["Objection", orDash(member.avgObjectionHandling)],
+                ["Clarity", orDash(member.avgCommunicationClarity)],
+                ["Confidence", orDash(member.avgConfidence)],
               ].map(([label, value]) => (
                 <div key={label}>
                   <dt className="text-text-muted">{label}</dt>

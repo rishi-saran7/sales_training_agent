@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import type { MutableRefObject } from "react";
 import { useRouter } from "next/navigation";
 
-import { API_BASE } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 import type { PastSession } from "@/lib/types";
 
 export interface UsePastSessionsParams {
@@ -35,11 +35,7 @@ export function usePastSessions({ authTokenRef }: UsePastSessionsParams) {
     setSessionsError("");
 
     try {
-      const response = await fetch(`${API_BASE}/api/sessions`, {
-        headers: {
-          Authorization: `Bearer ${authTokenRef.current}`,
-        },
-      });
+      const response = await authFetch(authTokenRef.current, `/api/sessions`);
       if (!response.ok) {
         throw new Error(`Request failed with ${response.status}`);
       }
@@ -65,11 +61,7 @@ export function usePastSessions({ authTokenRef }: UsePastSessionsParams) {
     if (!authTokenRef.current) return;
 
     try {
-      const response = await fetch(`${API_BASE}/api/sessions`, {
-        headers: {
-          Authorization: `Bearer ${authTokenRef.current}`,
-        },
-      });
+      const response = await authFetch(authTokenRef.current, `/api/sessions`);
       if (!response.ok) {
         throw new Error(`Request failed with ${response.status}`);
       }
@@ -90,11 +82,7 @@ export function usePastSessions({ authTokenRef }: UsePastSessionsParams) {
     }
 
     try {
-      const response = await fetch(`${API_BASE}/api/report/${sessionId}`, {
-        headers: {
-          Authorization: `Bearer ${authTokenRef.current}`,
-        },
-      });
+      const response = await authFetch(authTokenRef.current, `/api/report/${sessionId}`);
       if (!response.ok) {
         throw new Error(`Request failed with ${response.status}`);
       }

@@ -29,6 +29,7 @@ import { formatStatus } from "@/lib/format";
 import { STATUS_OPTIONS } from "@/lib/types";
 import type { Complaint, OrgOption } from "@/lib/types";
 import { cn } from "@/lib/utils";
+import { RATE_LIMIT_MESSAGE, authFetch } from "@/lib/api";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
@@ -72,9 +73,7 @@ function AdminComplaintsContent({ session }: { session: GateSession }) {
     if (!authToken) return;
     async function loadOrgs() {
       try {
-        const res = await fetch(`${API_BASE}/api/admin/orgs`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
+        const res = await authFetch(authToken, `/api/admin/orgs`);
         if (res.ok) {
           const data = await res.json();
           setOrgs(data.organizations || []);
@@ -96,15 +95,13 @@ function AdminComplaintsContent({ session }: { session: GateSession }) {
       if (filterOrg) params.set("organization_id", filterOrg);
       if (filterStatus) params.set("status", filterStatus);
 
-      const res = await fetch(`${API_BASE}/api/admin/complaints?${params.toString()}`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
+      const res = await authFetch(authToken, `/api/admin/complaints?${params.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setComplaints(data.complaints || []);
         setHasLoaded(true);
       } else {
-        setLoadError("Failed to load complaints.");
+        setLoadError(res.status === 429 ? `${RATE_LIMIT_MESSAGE}.` : "Failed to load complaints.");
       }
     } catch {
       setLoadError("Cannot reach the server. Check that the backend is running and try again.");

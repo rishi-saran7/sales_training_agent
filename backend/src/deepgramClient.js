@@ -97,7 +97,13 @@ class DeepgramClient {
     const isFinal = Boolean(message.is_final);
     if (isFinal) {
       log.info(`[deepgram] Final transcript: "${transcript}"`);
-      this.onEvent('stt.final', { text: transcript, confidence: avgConfidence });
+      // Per-word timings (seconds from the start of this stream) feed the pause / speaking-rate metrics.
+      const wordTimings = Array.isArray(words)
+        ? words
+            .filter((w) => typeof w.start === 'number' && typeof w.end === 'number')
+            .map((w) => ({ word: w.punctuated_word || w.word, start: w.start, end: w.end }))
+        : [];
+      this.onEvent('stt.final', { text: transcript, confidence: avgConfidence, words: wordTimings });
     } else {
       this.onEvent('stt.partial', { text: transcript });
     }

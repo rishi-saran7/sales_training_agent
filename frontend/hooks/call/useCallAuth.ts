@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 
-import { API_BASE } from "@/lib/api";
+import { authFetch } from "@/lib/api";
 
 export interface UseCallAuthParams {
   /** Latest access token (from the route gate's session; never empty here). */
@@ -33,9 +33,7 @@ export function useCallAuth({ authToken, sendAuthToken }: UseCallAuthParams) {
     async function loadTrainerInfo() {
       if (!authToken) return;
       try {
-        const response = await fetch(`${API_BASE}/api/org/trainer`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
+        const response = await authFetch(authToken, `/api/org/trainer`);
         if (!response.ok) return;
         const payload = await response.json();
         if (active) {

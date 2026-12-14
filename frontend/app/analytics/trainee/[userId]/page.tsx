@@ -18,6 +18,8 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { useToast } from "@/hooks/use-toast";
 import { skillBreakdown } from "@/lib/radar";
 import type { SessionRow, TraineeAnalytics } from "@/lib/types";
+import { authFetch, loadErrorMessage } from "@/lib/api";
+import { scenarioDisplayText } from "@/lib/scenarioName";
 
 const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
@@ -46,9 +48,7 @@ function TraineeAnalyticsContent({ session }: { session: GateSession }) {
       setLoading(true);
       setError("");
       try {
-        const response = await fetch(`${API_BASE}/api/org/trainees/${traineeId}/analytics`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
+        const response = await authFetch(authToken, `/api/org/trainees/${traineeId}/analytics`);
         if (!response.ok) {
           throw new Error(`Analytics request failed (${response.status})`);
         }
@@ -58,7 +58,7 @@ function TraineeAnalyticsContent({ session }: { session: GateSession }) {
         }
       } catch (err) {
         console.error("Failed to load trainee analytics", err);
-        if (active) setError("Failed to load trainee analytics");
+        if (active) setError(loadErrorMessage(err, "Failed to load trainee analytics"));
       } finally {
         if (active) setLoading(false);
       }
@@ -68,9 +68,7 @@ function TraineeAnalyticsContent({ session }: { session: GateSession }) {
       setSessionLoading(true);
       setSessionsError("");
       try {
-        const response = await fetch(`${API_BASE}/api/org/trainees/${traineeId}/sessions`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
+        const response = await authFetch(authToken, `/api/org/trainees/${traineeId}/sessions`);
         if (!response.ok) {
           throw new Error(`Sessions request failed (${response.status})`);
         }
@@ -82,7 +80,7 @@ function TraineeAnalyticsContent({ session }: { session: GateSession }) {
         console.error("Failed to load trainee sessions", err);
         if (active) {
           setSessions([]);
-          setSessionsError("Failed to load session history");
+          setSessionsError(loadErrorMessage(err, "Failed to load session history"));
         }
       } finally {
         if (active) setSessionLoading(false);
@@ -102,9 +100,7 @@ function TraineeAnalyticsContent({ session }: { session: GateSession }) {
 
     setDownloadingId(String(sessionId));
     try {
-      const response = await fetch(`${API_BASE}/api/report/${sessionId}`, {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
+      const response = await authFetch(authToken, `/api/report/${sessionId}`);
       if (!response.ok) {
         throw new Error(`Report request failed (${response.status})`);
       }
@@ -138,11 +134,13 @@ function TraineeAnalyticsContent({ session }: { session: GateSession }) {
 
   const scenarioData = useMemo(() => {
     if (!analytics?.byScenario) return [];
-    return analytics.byScenario.map((entry) => ({
-      scenario: entry.scenario,
-      avgOverallScore: Number(entry.avgOverallScore.toFixed(2)),
-      count: entry.count,
-    }));
+    return analytics.byScenario
+      .filter((entry) => entry.avgOverallScore !== null && entry.avgOverallScore !== undefined)
+      .map((entry) => ({
+        scenario: scenarioDisplayText(entry.scenario), // no "custom:" prefix on the axis
+        avgOverallScore: Number(Number(entry.avgOverallScore).toFixed(2)),
+        count: entry.count,
+      }));
   }, [analytics]);
 
   // The trainee payload carries the same summary fields, so the skill breakdown is available here too.

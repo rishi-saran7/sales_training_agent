@@ -11,7 +11,7 @@ import { PageHeader } from "@/components/layout/PageHeader"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card"
-import { formatDuration } from "@/lib/format"
+import { formatDuration, mapNum, paceText } from "@/lib/format"
 import type {
   FeedbackPayload,
   SessionAudioMetrics,
@@ -142,16 +142,25 @@ export function FeedbackView({
             Conversation intelligence
           </h2>
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-6">
-            <StatCard label="Talk ratio" value={(sessionMetrics.talk_ratio * 100).toFixed(0)} suffix="%" />
+            <StatCard label="Talk ratio" value={mapNum(sessionMetrics.talk_ratio, (v) => (v * 100).toFixed(0))} suffix="%" />
             <StatCard label="Engagement" value={sessionMetrics.engagement_score} suffix="/10" />
-            <StatCard label="Questions" value={sessionMetrics.user_questions_asked} />
+            <StatCard label="Questions asked" value={sessionMetrics.user_questions_asked} />
             <StatCard
               label="Filler words"
               value={sessionMetrics.filler_word_count}
-              sub={`${sessionMetrics.filler_word_rate}% of words`}
+              sub={
+                sessionMetrics.hesitation_sound_count != null && sessionMetrics.discourse_filler_count != null
+                  ? `${sessionMetrics.filler_word_rate}% of your words · ${sessionMetrics.hesitation_sound_count} um/uh + ${sessionMetrics.discourse_filler_count} like/you know/etc.`
+                  : `${sessionMetrics.filler_word_rate}% of your words · includes um/uh`
+              }
             />
             <StatCard label="Interruptions" value={sessionMetrics.interruption_count} />
-            <StatCard label="Pace" value={sessionMetrics.user_words_per_minute} suffix="wpm" />
+            <StatCard
+              label="Pace (whole call)"
+              value={sessionMetrics.user_words_per_minute}
+              suffix="wpm"
+              sub="Your words ÷ total call time"
+            />
           </div>
           <div className="flex flex-wrap gap-2">
             {sessionMetrics.customer_raised_objection ? (
@@ -179,21 +188,21 @@ export function FeedbackView({
             <StatCard label="Vocal clarity" value={sessionAudioMetrics.vocal_clarity_score} suffix="/10" />
             <StatCard label="Energy" value={sessionAudioMetrics.energy_score} suffix="/10" />
             <StatCard
-              label="Speaking rate"
+              label="Speaking rate (while talking)"
               value={sessionAudioMetrics.speaking_rate_wpm}
               suffix="wpm"
-              sub={sessionAudioMetrics.pace_label}
+              sub={paceText(sessionAudioMetrics.pace_label)}
             />
             <StatCard
-              label="Hesitations"
+              label="Hesitations (um/uh)"
               value={sessionAudioMetrics.hesitation_count}
-              sub={`${sessionAudioMetrics.hesitation_rate}% of words`}
+              sub={mapNum(sessionAudioMetrics.hesitation_rate, (v) => `${v}% of your words · also counted in filler words`) ?? undefined}
             />
             <StatCard
-              label="Silence"
-              value={(sessionAudioMetrics.silence_duration_ms / 1000).toFixed(1)}
+              label="Pause time"
+              value={mapNum(sessionAudioMetrics.silence_duration_ms, (v) => (v / 1000).toFixed(1))}
               suffix="s"
-              sub={`avg pause ${(sessionAudioMetrics.avg_pause_ms / 1000).toFixed(1)}s`}
+              sub={mapNum(sessionAudioMetrics.avg_pause_ms, (v) => `avg pause ${(v / 1000).toFixed(1)}s`) ?? undefined}
             />
           </div>
           {sessionAudioMetrics.avg_stt_confidence != null ? (

@@ -2,8 +2,8 @@
 
 import { useEffect, useState } from "react";
 
-import { API_BASE } from "@/lib/api";
 import type { CustomScenarioItem } from "@/lib/types";
+import { authFetch } from "@/lib/api";
 
 export interface UseCustomScenariosParams {
   authToken: string;
@@ -19,9 +19,7 @@ export function useCustomScenarios({ authToken }: UseCustomScenariosParams) {
     async function fetchCustomScenarios() {
       if (!authToken) return;
       try {
-        const res = await fetch(`${API_BASE}/api/scenarios`, {
-          headers: { Authorization: `Bearer ${authToken}` },
-        });
+        const res = await authFetch(authToken, `/api/scenarios`);
         if (!res.ok) return;
         const payload = await res.json();
         if (active) {
