@@ -15,43 +15,18 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { useToast } from "@/hooks/use-toast";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
-import { authFetch } from "@/lib/api";
+import { API_BASE, authFetch } from "@/lib/api";
 import type { Contact, Conversation, Message } from "@/lib/types";
 import { cn } from "@/lib/utils";
-
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
-
-function sameDay(a: Date, b: Date): boolean {
-  return a.toDateString() === b.toDateString();
-}
-
-/** Short time for list rows: time today, "Yesterday", otherwise a short date. */
-function shortTime(iso: string): string {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return "";
-  const now = new Date();
-  if (sameDay(d, now)) return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (sameDay(d, yesterday)) return "Yesterday";
-  return d.toLocaleDateString([], { month: "short", day: "numeric" });
-}
-
-function dayLabel(iso: string): string {
-  const d = new Date(iso);
-  const now = new Date();
-  if (sameDay(d, now)) return "Today";
-  const yesterday = new Date(now);
-  yesterday.setDate(now.getDate() - 1);
-  if (sameDay(d, yesterday)) return "Yesterday";
-  return d.toLocaleDateString([], { weekday: "long", month: "long", day: "numeric" });
-}
+import { formatDayHeading, formatListTime, formatStatus, formatTime, isSameDay } from "@/lib/format";
 
 function MessagesContent({ session }: { session: GateSession }) {
   // The route gate only renders this for an authenticated user.
   const { authToken, userId, authEmail: userEmail, role, organizationName } = session;
+  const { toast } = useToast();
   const isAdmin = role === "admin";
 
   const [loading, setLoading] = useState(true);
@@ -122,13 +97,17 @@ function MessagesContent({ session }: { session: GateSession }) {
         const data = await res.json();
         if (activeIdRef.current !== convId) return;
         setMessages(data.messages || []);
+      } else if (activeIdRef.current === convId) {
+        toast({ variant: "destructive", title: "Couldn't load messages", description: "Open the conversation again to retry." });
       }
     } catch {
-      // ignore
+      if (activeIdRef.current === convId) {
+        toast({ variant: "destructive", title: "Couldn't load messages", description: "Open the conversation again to retry." });
+      }
     } finally {
       if (activeIdRef.current === convId) setMessagesLoading(false);
     }
-  }, [authToken, activeConversation]);
+  }, [authToken, activeConversation, toast]);
 
   useEffect(() => {
     loadMessages();
@@ -227,9 +206,11 @@ function MessagesContent({ session }: { session: GateSession }) {
           setMessageInput("");
         }
         void refreshConversations(); // refresh last message
+      } else {
+        toast({ variant: "destructive", title: "Message not sent", description: "Your text is still in the box. Try again." });
       }
     } catch {
-      // ignore
+      toast({ variant: "destructive", title: "Message not sent", description: "Your text is still in the box. Try again." });
     } finally {
       setSending(false);
     }
@@ -265,9 +246,11 @@ function MessagesContent({ session }: { session: GateSession }) {
         });
         setShowNewChat(false);
         setShowSidebar(false);
+      } else {
+        toast({ variant: "destructive", title: "Couldn't start the conversation", description: "Please try again." });
       }
     } catch {
-      // ignore
+      toast({ variant: "destructive", title: "Couldn't start the conversation", description: "Please try again." });
     }
   }
 
@@ -334,7 +317,7 @@ function MessagesContent({ session }: { session: GateSession }) {
                 >
                   <span className="max-w-full break-all text-base font-semibold text-foreground">{c.email}</span>
                   <span className="text-sm text-text-secondary">
-                    {c.role}
+                    {formatStatus(c.role)}
                     {c.organizationName ? ` · ${c.organizationName}` : ""}
                   </span>
                 </button>
@@ -386,6 +369,7 @@ function MessagesContent({ session }: { session: GateSession }) {
                         <span className="min-w-0 flex-1">
                           <span className="flex items-baseline justify-between gap-2">
                             <span
+                              title={displayName}
                               className={cn(
                                 "truncate text-base text-foreground",
                                 conv.unreadCount > 0 ? "font-semibold" : "font-medium"
@@ -393,10 +377,10 @@ function MessagesContent({ session }: { session: GateSession }) {
                             >
                               {displayName}
                             </span>
-                            <span className="shrink-0 text-xs text-text-muted">{shortTime(conv.lastMessageAt)}</span>
+                            <span className="shrink-0 text-xs text-text-muted">{formatListTime(conv.lastMessageAt)}</span>
                           </span>
                           <span className="flex items-center justify-between gap-2">
-                            <span className="truncate text-sm text-text-secondary">
+                            <span className="truncate text-sm text-text-secondary" title={conv.lastMessage || undefined}>
                               {conv.lastMessage || "No messages yet"}
                             </span>
                             {conv.unreadCount > 0 && (
@@ -446,7 +430,7 @@ function MessagesContent({ session }: { session: GateSession }) {
                 >
                   <ArrowLeft aria-hidden="true" />
                 </Button>
-                <h2 className="min-w-0 truncate text-lg font-semibold text-foreground">
+                <h2 className="min-w-0 truncate text-lg font-semibold text-foreground" title={displayNameOf(activeConversation)}>
                   {displayNameOf(activeConversation)}
                 </h2>
               </div>
@@ -467,23 +451,20 @@ function MessagesContent({ session }: { session: GateSession }) {
                       <Skeleton className="h-12 w-3/5" />
                     </div>
                   ) : messages.length === 0 ? (
-                    <p className="m-auto text-center text-base text-text-secondary">No messages yet. Say hello! 👋</p>
+                    <p className="m-auto text-center text-base text-text-secondary">No messages yet. Say hello!</p>
                   ) : (
                     messages.map((msg, index) => {
                       const isMine = msg.sender_id === userId;
                       const prev = messages[index - 1];
-                      const newDay = !prev || !sameDay(new Date(prev.created_at), new Date(msg.created_at));
-                      const time = new Date(msg.created_at).toLocaleTimeString([], {
-                        hour: "numeric",
-                        minute: "2-digit",
-                      });
+                      const newDay = !prev || !isSameDay(new Date(prev.created_at), new Date(msg.created_at));
+                      const time = formatTime(msg.created_at);
                       return (
                         <div key={msg.id} className="flex flex-col gap-3">
                           {newDay && (
-                            <div className="flex items-center gap-3 py-1" role="separator" aria-label={dayLabel(msg.created_at)}>
+                            <div className="flex items-center gap-3 py-1" role="separator" aria-label={formatDayHeading(msg.created_at)}>
                               <span className="h-px flex-1 bg-border" />
                               <span className="text-xs font-semibold uppercase tracking-wide text-text-muted">
-                                {dayLabel(msg.created_at)}
+                                {formatDayHeading(msg.created_at)}
                               </span>
                               <span className="h-px flex-1 bg-border" />
                             </div>
@@ -495,7 +476,7 @@ function MessagesContent({ session }: { session: GateSession }) {
                                 <>
                                   {msg.sender_role ? <RoleBadge role={msg.sender_role} /> : null}
                                   {msg.sender_email ? (
-                                    <span className="truncate font-normal text-text-secondary">{msg.sender_email}</span>
+                                    <span className="truncate font-normal text-text-secondary" title={msg.sender_email}>{msg.sender_email}</span>
                                   ) : null}
                                 </>
                               ) : undefined

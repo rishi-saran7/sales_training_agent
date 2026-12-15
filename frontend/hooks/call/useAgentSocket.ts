@@ -196,7 +196,6 @@ export function useAgentSocket({
 
       switch (parsed.type) {
         case MESSAGE_TYPES.AGENT_CONNECTED: {
-          console.log("Agent connected message received");
           break;
         }
         case MESSAGE_TYPES.DIFFICULTY_ASSIGNED: {
@@ -230,17 +229,14 @@ export function useAgentSocket({
         }
         case MESSAGE_TYPES.USER_AUDIO_START: {
           // TODO: When mic capture is added, send start to server before streaming chunks.
-          console.log("User audio start placeholder received");
           break;
         }
         case MESSAGE_TYPES.USER_AUDIO_CHUNK: {
           // TODO: Forward actual mic PCM chunks in later phase.
-          console.log("User audio chunk placeholder received");
           break;
         }
         case MESSAGE_TYPES.USER_AUDIO_END: {
           // TODO: Signal end of user utterance once capture stops.
-          console.log("User audio end placeholder received");
           break;
         }
         case MESSAGE_TYPES.AGENT_AUDIO_START: {
@@ -253,7 +249,6 @@ export function useAgentSocket({
           bargeInTriggeredRef.current = false;
           bargeInEnableAtRef.current = Date.now() + BARGE_IN_GRACE_MS;
           audioQueueRef.current = [];
-          console.log("Agent audio start received");
           break;
         }
         case MESSAGE_TYPES.AGENT_AUDIO_CHUNK: {
@@ -264,9 +259,7 @@ export function useAgentSocket({
           if (typeof parsed.payload === "string" && typeof parsed.sampleRate === "number") {
             try {
               ensurePlaybackContextReady();
-              console.log(`[audio] Received chunk: ${parsed.payload.length} chars, ${parsed.sampleRate}Hz`);
               const floats = base64ToFloat32Array(parsed.payload, parsed.sampleRate);
-              console.log(`[audio] Decoded ${floats.length} samples`);
               if (!audioContextRef.current) {
                 audioContextRef.current = new AudioContext();
               }
@@ -277,7 +270,6 @@ export function useAgentSocket({
               floatsFixed.set(floats);
               buffer.copyToChannel(floatsFixed, 0);
               audioQueueRef.current.push(buffer);
-              console.log(`[audio] Buffer added to queue. Queue length: ${audioQueueRef.current.length}`);
               // Start playback if not already playing.
               if (!isPlayingRef.current) {
                 playAudioQueue();
@@ -289,7 +281,6 @@ export function useAgentSocket({
           break;
         }
         case MESSAGE_TYPES.AGENT_AUDIO_END: {
-          console.log("Agent audio end received");
           // Playback may still continue from buffered chunks; keep agentSpeakingRef true until queue drains.
           if (!isPlayingRef.current && audioQueueRef.current.length === 0) {
             setAgentSpeaking(false);
@@ -299,7 +290,6 @@ export function useAgentSocket({
         }
         case MESSAGE_TYPES.AGENT_INTERRUPT: {
           // Barge-in: backend confirmed interruption — stop all playback immediately.
-          console.log("[barge-in] Agent interrupt received — stopping playback");
           bargeInTriggeredRef.current = true;
           stopAgentPlayback();
           break;
@@ -330,7 +320,6 @@ export function useAgentSocket({
               }
               return [...prev, { speaker: "you", text }];
             });
-            console.log("Final transcript:", text);
           }
           break;
         }
@@ -364,12 +353,11 @@ export function useAgentSocket({
             clearCoachHint();
             setLatestSessionId(null);
             fetchLatestSessionId();
-            console.log("Call feedback received", parsed.payload);
           }
           break;
         }
         default: {
-          console.log("Message from agent:", event.data);
+          // Unknown message types are ignored.
         }
       }
     };

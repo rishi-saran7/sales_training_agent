@@ -15,14 +15,6 @@ export const chartColors = {
   warning: "#F5B544",
 } as const;
 
-/** Series order: primary, success, customer, warning. */
-export const chartSeries = [
-  chartColors.primary,
-  chartColors.success,
-  chartColors.customer,
-  chartColors.warning,
-] as const;
-
 export const chartFont = {
   tick: 12,
   tickCompact: 11,

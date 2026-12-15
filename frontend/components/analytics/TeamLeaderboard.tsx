@@ -4,6 +4,7 @@ import { ArrowRight } from "lucide-react"
 import { ScoreBadge } from "@/components/ui/score-badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import type { TeamMember } from "@/lib/types"
+import { formatScore } from "@/lib/format"
 
 interface TeamLeaderboardProps {
   /** Already sorted best-first by the page. */
@@ -11,13 +12,10 @@ interface TeamLeaderboardProps {
 }
 
 const viewLinkClass =
-  "inline-flex min-h-11 items-center gap-1 whitespace-nowrap rounded-md px-2 text-base font-semibold text-primary underline-offset-4 hover:underline md:min-h-9"
+  "inline-flex min-h-11 items-center gap-1 whitespace-nowrap rounded-md px-2 text-base font-semibold text-primary underline-offset-4 hover:underline md:min-h-9 coarse:min-h-11"
 
-/** Ranked table (>= 768px) / card list (below). Scores show one decimal. */
-/** One decimal, or "—" for a trainee with no scored session (never a 0 that looks like a real score). */
-function orDash(value: number | null): string {
-  return value === null || value === undefined ? "—" : value.toFixed(1)
-}
+/** Ranked table (>= 768px) / card list (below). Scores show one decimal, "—" for a trainee with no scored session. */
+const orDash = (value: number | null): string => formatScore(value)
 
 export function TeamLeaderboard({ members }: TeamLeaderboardProps) {
   return (

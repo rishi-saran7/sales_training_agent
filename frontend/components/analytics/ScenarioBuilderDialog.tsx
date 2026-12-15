@@ -237,7 +237,7 @@ export function ScenarioBuilderDialog({
 
             <Field id="sb-assign" label="Assign to">
               <NativeSelect id="sb-assign" {...text("assigned_to")}>
-                <option value="">All trainees in organisation</option>
+                <option value="">All trainees in organization</option>
                 {traineeList.map((trainee) => (
                   <option key={trainee.user_id} value={trainee.user_id}>
                     {trainee.email}

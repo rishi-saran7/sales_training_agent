@@ -76,7 +76,6 @@ export function useAgentPlayback({ refs, setAgentSpeaking, setAudioEnabled }: Us
     setAgentSpeaking(false);
     agentSpeakingRef.current = false;
     ignoreAgentAudioRef.current = true;
-    console.log("[barge-in] Agent audio playback stopped");
   }
 
   // Play audio chunks from queue sequentially.
@@ -94,13 +93,11 @@ export function useAgentPlayback({ refs, setAgentSpeaking, setAudioEnabled }: Us
       await audioContextRef.current.resume();
     }
 
-    console.log(`[audio] Playing ${audioQueueRef.current.length} audio buffers`);
 
     while (audioQueueRef.current.length > 0) {
       const buffer = audioQueueRef.current.shift();
       if (!buffer) continue;
 
-      console.log(`[audio] Playing buffer: ${buffer.duration.toFixed(2)}s, ${buffer.length} samples`);
 
       const source = audioContextRef.current.createBufferSource();
       source.buffer = buffer;
@@ -111,7 +108,6 @@ export function useAgentPlayback({ refs, setAgentSpeaking, setAudioEnabled }: Us
       // Wait for this chunk to finish before playing next.
       await new Promise<void>((resolve) => {
         source.onended = () => {
-          console.log("[audio] Chunk finished");
           if (currentSourceRef.current === source) {
             currentSourceRef.current = null;
           }
@@ -120,7 +116,6 @@ export function useAgentPlayback({ refs, setAgentSpeaking, setAudioEnabled }: Us
       });
     }
 
-    console.log("[audio] All chunks played");
     isPlayingRef.current = false;
     setAgentSpeaking(false);
     agentSpeakingRef.current = false;
@@ -145,7 +140,6 @@ export function useAgentPlayback({ refs, setAgentSpeaking, setAudioEnabled }: Us
       await audioContextRef.current.resume();
     }
     setAudioEnabled(true);
-    console.log("[audio] Playback AudioContext enabled");
   }
 
   return {

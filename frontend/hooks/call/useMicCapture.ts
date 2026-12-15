@@ -153,7 +153,6 @@ export function useMicCapture({
 
     // Barge-in: if agent is speaking when user starts recording, interrupt immediately.
     if (allowImmediateInterrupt && agentSpeaking) {
-      console.log("[barge-in] User started recording while agent speaking — interrupting");
       bargeInTriggeredRef.current = true;
       stopAgentPlayback();
       socketRef.current.send(
@@ -164,7 +163,6 @@ export function useMicCapture({
     // Resume audio context on user interaction to ensure browser allows playback.
     if (audioContextRef.current && audioContextRef.current.state === "suspended") {
       await audioContextRef.current.resume();
-      console.log("[audio] AudioContext resumed");
     }
 
     // Declared outside the try so a failure half-way (e.g. the worklet cannot load) still releases the microphone.
@@ -211,7 +209,6 @@ export function useMicCapture({
             if (rms > BARGE_IN_ENERGY_THRESHOLD) {
               bargeInHitCountRef.current += 1;
               if (bargeInHitCountRef.current >= BARGE_IN_HITS_REQUIRED) {
-                console.log(`[barge-in] Speech detected (RMS: ${rms.toFixed(4)}), interrupting agent`);
                 bargeInTriggeredRef.current = true;
                 stopAgentPlayback();
                 socketRef.current?.send(

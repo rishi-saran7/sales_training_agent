@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 
 import { authFetch } from "@/lib/api";
 import type { PastSession } from "@/lib/types";
+import { downloadBlob } from "@/lib/downloadBlob";
 
 export interface UsePastSessionsParams {
   authTokenRef: MutableRefObject<string>;
@@ -88,14 +89,7 @@ export function usePastSessions({ authTokenRef }: UsePastSessionsParams) {
       }
 
       const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `performance-report-${sessionId}.pdf`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.URL.revokeObjectURL(url);
+      downloadBlob(blob, `performance-report-${sessionId}.pdf`);
     } catch (err) {
       console.error("Failed to download report", err);
       setSessionsError("Failed to download report");

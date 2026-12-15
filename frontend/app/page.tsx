@@ -84,35 +84,39 @@ function TraineeCall({ session }: { session: GateSession }) {
 
   const recordingSeconds = useElapsedSeconds(micStatus === "recording");
 
-  // "Connected to server" is a toast now (it used to be a fixed green banner).
+  // The effects below react to ONE value changing but need the latest toast / status / loader. Reading them from
+  // a ref keeps the dependency arrays honest without making the effects re-run when those change.
+  const latest = useRef({ toast, status, loadPastSessions });
+  latest.current = { toast, status, loadPastSessions };
+
+  // "Connected to server" is a toast, but only for a RE-connect: the first connect is already visible in the
+  // connection pill, so announcing it on every page load was noise.
+  const connectedBefore = useRef<boolean>(false);
   useEffect(() => {
-    if (successBanner) toast({ variant: "success", title: successBanner });
-    // toast is a stable store function.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    if (!successBanner) return;
+    if (connectedBefore.current) latest.current.toast({ variant: "success", title: successBanner });
+    connectedBefore.current = true;
   }, [successBanner]);
 
   // The overlay gave up waiting (the backend never answered `call.end`): tell the user they can try again.
   const wasGenerating = useRef<boolean>(false);
   useEffect(() => {
-    if (wasGenerating.current && !generatingFeedback && !feedback && status === "connected") {
-      toast({
+    if (wasGenerating.current && !generatingFeedback && !feedback && latest.current.status === "connected") {
+      latest.current.toast({
         variant: "destructive",
         title: "Feedback is taking longer than expected",
         description: "Press End call to try again.",
       });
     }
     wasGenerating.current = generatingFeedback;
-    // Only the overlay going away matters here.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [generatingFeedback]);
+    // Only the overlay going away matters here, so `feedback` is read but deliberately not a trigger.
+  }, [generatingFeedback, feedback]);
 
   // Coming back from the feedback screen: refresh "Recent sessions" so the finished call is listed.
   const wasEnded = useRef<boolean>(false);
   useEffect(() => {
-    if (wasEnded.current && !callEnded) void loadPastSessions();
+    if (wasEnded.current && !callEnded) void latest.current.loadPastSessions();
     wasEnded.current = callEnded;
-    // loadPastSessions is recreated each render and only reads state/refs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [callEnded]);
 
   // ── Leaving mid-call ────────────────────────────────────────────────────────
@@ -222,9 +226,11 @@ function TraineeCall({ session }: { session: GateSession }) {
             actions={
               <>
                 <ConnectionPill status={status} latency={latency} />
-                <Badge variant="secondary" className="px-3 py-1 text-sm">
-                  Difficulty · {difficultyLevel || "Pending"}
-                </Badge>
+                {difficultyLevel ? (
+                  <Badge variant="secondary" className="px-3 py-1 text-sm">
+                    Difficulty · {difficultyLevel}
+                  </Badge>
+                ) : null}
               </>
             }
           />

@@ -93,8 +93,10 @@ export function FeedbackView({
     scenarioName,
     formatDuration(callMetrics?.duration || 0),
     `${callMetrics?.turns || 0} turns`,
-    `Difficulty ${difficultyLevel || "pending"}`,
-  ].join(" · ")
+    difficultyLevel ? `Difficulty ${difficultyLevel}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ")
 
   return (
     <div className="mx-auto w-full max-w-[1120px] space-y-6 lg:space-y-8">

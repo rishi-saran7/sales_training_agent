@@ -1,3 +1,5 @@
+import { useState } from "react"
+
 import { ScenarioName } from "@/components/data/ScenarioName"
 import { Download, Loader2 } from "lucide-react"
 
@@ -5,6 +7,7 @@ import { Button } from "@/components/ui/button"
 import { ScoreBadge } from "@/components/ui/score-badge"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { formatDate, formatDuration } from "@/lib/format"
+import { scenarioDisplayText } from "@/lib/scenarioName"
 import type { SessionRow } from "@/lib/types"
 
 interface SessionHistoryProps {
@@ -30,7 +33,7 @@ function DownloadButton({
       size="sm"
       onClick={() => onDownload(session.id)}
       disabled={busy}
-      aria-label={`Download report for ${session.scenario}`}
+      aria-label={`Download report for ${scenarioDisplayText(session.scenario)}`}
     >
       {busy ? <Loader2 className="animate-spin" aria-hidden="true" /> : <Download aria-hidden="true" />}
       {busy ? "Downloading..." : "Download report"}
@@ -38,8 +41,14 @@ function DownloadButton({
   )
 }
 
-/** Session history: table (>= 768px) / card list (below). */
-export function SessionHistory({ sessions, downloadingId, onDownload }: SessionHistoryProps) {
+/** Sessions shown at first; "Show more" reveals this many more each time. */
+const PAGE_SIZE = 10
+
+/** Session history: table (>= 768px) / card list (below), shown PAGE_SIZE at a time. */
+export function SessionHistory({ sessions: allSessions, downloadingId, onDownload }: SessionHistoryProps) {
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+  const sessions = allSessions.slice(0, visibleCount)
+  const remaining = allSessions.length - sessions.length
   return (
     <>
       <div className="hidden md:block">
@@ -97,6 +106,13 @@ export function SessionHistory({ sessions, downloadingId, onDownload }: SessionH
           </li>
         ))}
       </ul>
+      {remaining > 0 ? (
+        <div className="mt-4 flex justify-center">
+          <Button variant="outline" onClick={() => setVisibleCount((count) => count + PAGE_SIZE)}>
+            Show more ({remaining} remaining)
+          </Button>
+        </div>
+      ) : null}
     </>
   )
 }

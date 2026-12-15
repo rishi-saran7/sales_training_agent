@@ -213,7 +213,7 @@ export function ConversationPanel({
               onClick={onSpeak}
               disabled={speakDisabled}
             >
-              <Mic aria-hidden="true" /> {showInterrupt ? "Interrupt & speak" : "Start speaking"}
+              <Mic aria-hidden="true" /> {showInterrupt ? "Interrupt" : "Start speaking"}
             </Button>
           )}
           {recording && agentSpeaking ? (

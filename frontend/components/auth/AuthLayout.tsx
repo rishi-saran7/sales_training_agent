@@ -20,6 +20,12 @@ interface AuthLayoutProps {
 export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProps) {
   return (
     <div className="min-h-dvh bg-background text-foreground lg:grid lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+      <a
+        href="#main-content"
+        className="sr-only z-[60] rounded-md bg-primary px-4 py-2 text-base font-semibold text-primary-foreground focus:not-sr-only focus:fixed focus:left-4 focus:top-4"
+      >
+        Skip to content
+      </a>
       <aside className="hidden flex-col justify-between border-r border-border bg-sidebar p-12 lg:flex">
         <Logo />
         <div className="max-w-md space-y-8">
@@ -40,7 +46,7 @@ export function AuthLayout({ title, subtitle, children, footer }: AuthLayoutProp
         <p className="text-sm text-text-muted">Sales Voice Agent</p>
       </aside>
 
-      <main id="main-content" className="flex min-h-dvh items-center justify-center px-4 py-10 sm:px-8">
+      <main id="main-content" tabIndex={-1} className="flex min-h-dvh items-center justify-center px-4 py-10 outline-none sm:px-8">
         <div className="w-full max-w-[380px] space-y-6">
           <div className="lg:hidden">
             <Logo />

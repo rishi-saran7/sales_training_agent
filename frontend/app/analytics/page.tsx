@@ -32,10 +32,11 @@ import type {
   TraineeItem,
   UnassignedUser,
 } from "@/lib/types";
-import { authFetch, loadErrorMessage } from "@/lib/api";
+import { API_BASE, authFetch, loadErrorMessage } from "@/lib/api";
 import { scenarioDisplayText } from "@/lib/scenarioName";
+import { formatScore, formatShortDate } from "@/lib/format";
+import { downloadBlob } from "@/lib/downloadBlob";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
 const EMPTY_SCENARIO_FORM: ScenarioForm = {
   title: "", persona_name: "", persona_age: "", persona_sex: "",
@@ -163,14 +164,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
         throw new Error(`Request failed with ${response.status}`);
       }
       const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = "performance-analytics-report.pdf";
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.URL.revokeObjectURL(url);
+      downloadBlob(blob, "performance-analytics-report.pdf");
       toast({ variant: "success", title: "Report downloaded" });
     } catch (err) {
       console.error("Failed to download analytics report", err);
@@ -385,7 +379,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
     return data.trend
       .filter((point) => typeof point.overall_score === "number")
       .map((point) => ({
-        date: new Date(point.created_at).toLocaleDateString(),
+        date: formatShortDate(point.created_at),
         overall_score: Number(point.overall_score),
       }));
   }, [data]);
@@ -468,7 +462,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
         ) : (
           <PageHeader
             eyebrow="Performance analytics"
-            title="Trainee Performance Dashboard"
+            title="Trainee performance dashboard"
             description="Track call quality and coaching outcomes over time."
             actions={reportButton}
           />
@@ -487,7 +481,7 @@ function AnalyticsContent({ session }: { session: GateSession }) {
                   <StatCard label="Sessions completed" value={teamKpis.sessions} size="lg" />
                   <StatCard
                     label="Team average"
-                    value={teamKpis.average === null ? "—" : teamKpis.average.toFixed(1)}
+                    value={formatScore(teamKpis.average)}
                     suffix={teamKpis.average === null ? undefined : "/10"}
                     tone={
                       teamKpis.average === null

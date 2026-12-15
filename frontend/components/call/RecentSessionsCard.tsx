@@ -82,7 +82,7 @@ export function RecentSessionsCard({
                       <ScenarioName scenario={session.scenario} truncate />
                     </p>
                     <p className="truncate text-sm text-text-secondary">
-                      {session.created_at ? formatDate(session.created_at) : "Unknown"} ·{" "}
+                      {formatDate(session.created_at)} ·{" "}
                       {formatDuration(Number(session.call_duration) || 0)}
                     </p>
                   </div>

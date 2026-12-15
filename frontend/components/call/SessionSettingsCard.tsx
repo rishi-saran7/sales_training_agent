@@ -28,8 +28,8 @@ function SettingRow({ id, label, help, checked, onToggle }: SettingRowProps) {
         id={id}
         checked={checked}
         onCheckedChange={() => onToggle()}
-        // The track is 36x20; the invisible ::after grows the touch target to 52x44.
-        className="relative after:absolute after:-inset-x-2 after:-inset-y-3 after:content-['']"
+        // The track is 36x20 with a 2px border (insets are measured from the padding box); the invisible ::after grows the touch target to 52x44.
+        className="relative after:absolute after:-inset-x-[10px] after:-inset-y-[14px] after:content-['']"
       />
     </div>
   )

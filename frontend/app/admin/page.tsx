@@ -31,9 +31,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useToast } from "@/hooks/use-toast";
 import type { OrgRow, TrainerRow } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { authFetch, loadErrorMessage } from "@/lib/api";
+import { API_BASE, authFetch, loadErrorMessage } from "@/lib/api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
 type TrainerEdits = Record<string, { email?: string; password?: string; orgId?: string }>;
 

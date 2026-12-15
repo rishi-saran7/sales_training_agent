@@ -1,6 +1,6 @@
 "use client"
 
-import { useCallback, useEffect, useState } from "react"
+import { useCallback, useEffect, useRef, useState } from "react"
 import type { ReactNode } from "react"
 import Link from "next/link"
 import { usePathname, useRouter } from "next/navigation"
@@ -27,6 +27,7 @@ import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet"
 import { Skeleton } from "@/components/ui/skeleton"
 import { useConversations } from "@/components/session/ConversationsProvider"
+import { useSessionContext } from "@/components/session/SessionProvider"
 import { useLeaveGuardContext } from "@/components/session/LeaveGuardProvider"
 import { useMediaQuery } from "@/hooks/useMediaQuery"
 import type { Role } from "@/hooks/useRole"
@@ -303,8 +304,24 @@ export function AppShell({
   const pathname = usePathname()
   // One shared source for the unread badge (the provider owns the only poller).
   const { unreadTotal: unreadMessages } = useConversations()
+  const session = useSessionContext()
+  // Every page gets the trainer and organization from the shared session; a page may still pass its own.
+  const sidebarTrainerEmail = trainerEmail ?? session.trainerEmail
+  const sidebarOrganizationName = organizationName || session.organizationName
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [reportOpen, setReportOpen] = useState(false)
+  const menuButtonRef = useRef<HTMLButtonElement>(null)
+  const reportFromDrawer = useRef(false)
+
+  // The issue dialog opened from the drawer has no trigger left to return focus to (the drawer closed), so closing it
+  // hands focus back to the menu button instead of dropping it on the page body.
+  const handleReportOpenChange = useCallback((open: boolean) => {
+    setReportOpen(open)
+    if (!open && reportFromDrawer.current) {
+      reportFromDrawer.current = false
+      window.setTimeout(() => menuButtonRef.current?.focus(), 60)
+    }
+  }, [])
   const [hash, setHash] = useState("")
   const isDesktop = useMediaQuery("(min-width: 1024px)")
 
@@ -336,8 +353,8 @@ export function AppShell({
   const sidebarProps = {
     role,
     email,
-    organizationName,
-    trainerEmail,
+    organizationName: sidebarOrganizationName,
+    trainerEmail: sidebarTrainerEmail,
     authToken,
     unreadMessages,
     pathname,
@@ -362,6 +379,7 @@ export function AppShell({
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-40 flex h-14 items-center gap-3 border-b border-border bg-sidebar px-4 lg:hidden">
           <Button
+            ref={menuButtonRef}
             variant="ghost"
             size="icon"
             aria-label="Open navigation menu"
@@ -375,7 +393,8 @@ export function AppShell({
 
         <main
           id="main-content"
-          className={cn("min-w-0 flex-1", !bleed && "px-4 py-4 lg:px-8 lg:py-7")}
+          tabIndex={-1}
+          className={cn("min-w-0 flex-1 outline-none", !bleed && "px-4 py-4 lg:px-8 lg:py-7")}
         >
           {children}
         </main>
@@ -391,6 +410,7 @@ export function AppShell({
           <SidebarContent
             {...sidebarProps}
             onReport={() => {
+              reportFromDrawer.current = true
               setDrawerOpen(false)
               setReportOpen(true)
             }}
@@ -400,7 +420,7 @@ export function AppShell({
 
       <ComplaintDialog
         open={reportOpen}
-        onOpenChange={setReportOpen}
+        onOpenChange={handleReportOpenChange}
         authToken={authToken}
         allowAgainstTrainee={role === "trainer"}
         trainees={trainees}

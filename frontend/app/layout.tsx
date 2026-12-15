@@ -18,7 +18,8 @@ const grotesk = Space_Grotesk({
 
 export const metadata: Metadata = {
   title: {
-    default: "Sales Voice Agent",
+    // `/` (the call screen, a client page) has no layout of its own, so it uses the default.
+    default: "Practice · Sales Voice Agent",
     template: "%s · Sales Voice Agent",
   },
   description:

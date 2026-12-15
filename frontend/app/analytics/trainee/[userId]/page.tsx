@@ -20,8 +20,9 @@ import { skillBreakdown } from "@/lib/radar";
 import type { SessionRow, TraineeAnalytics } from "@/lib/types";
 import { authFetch, loadErrorMessage } from "@/lib/api";
 import { scenarioDisplayText } from "@/lib/scenarioName";
+import { formatShortDate } from "@/lib/format";
+import { downloadBlob } from "@/lib/downloadBlob";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
 function TraineeAnalyticsContent({ session }: { session: GateSession }) {
   const params = useParams<{ userId: string }>();
@@ -105,14 +106,7 @@ function TraineeAnalyticsContent({ session }: { session: GateSession }) {
         throw new Error(`Report request failed (${response.status})`);
       }
       const blob = await response.blob();
-      const url = window.URL.createObjectURL(blob);
-      const anchor = document.createElement("a");
-      anchor.href = url;
-      anchor.download = `session-report-${sessionId}.pdf`;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.URL.revokeObjectURL(url);
+      downloadBlob(blob, `session-report-${sessionId}.pdf`);
       toast({ variant: "success", title: "Report downloaded" });
     } catch (err) {
       console.error("Failed to download report", err);
@@ -127,7 +121,7 @@ function TraineeAnalyticsContent({ session }: { session: GateSession }) {
     return analytics.trend
       .filter((point) => typeof point.overall_score === "number")
       .map((point) => ({
-        date: new Date(point.created_at).toLocaleDateString(),
+        date: formatShortDate(point.created_at),
         overall_score: Number(point.overall_score),
       }));
   }, [analytics]);

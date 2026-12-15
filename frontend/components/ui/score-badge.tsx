@@ -3,7 +3,7 @@ import { cn } from "@/lib/utils"
 
 interface ScoreBadgeProps {
   score: number | string | null | undefined
-  /** Fraction digits to display; omit to show the value as received. */
+  /** Fraction digits to display (one decimal by default). */
   digits?: number
   className?: string
 }
@@ -15,18 +15,18 @@ function scoreVariant(score: number): "success" | "warning" | "destructive" {
   return "destructive"
 }
 
-export function ScoreBadge({ score, digits, className }: ScoreBadgeProps) {
+export function ScoreBadge({ score, digits = 1, className }: ScoreBadgeProps) {
   const numeric = score === null || score === undefined ? NaN : Number(score)
   if (Number.isNaN(numeric)) {
     return (
-      <Badge variant="secondary" className={cn(className)}>
-        N/A
+      <Badge variant="secondary" className={cn(className)} title="Not available for this session">
+        —
       </Badge>
     )
   }
   return (
     <Badge variant={scoreVariant(numeric)} className={cn(className)}>
-      {digits === undefined ? String(score) : numeric.toFixed(digits)}
+      {numeric.toFixed(digits)}
     </Badge>
   )
 }

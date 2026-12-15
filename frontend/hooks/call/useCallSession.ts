@@ -218,7 +218,6 @@ export function useCallSession({ authToken, authTokenRef }: CallSessionIdentity)
   function handleSpeakButton() {
     if (status !== "connected") return;
     if (agentSpeaking) {
-      console.log("[barge-in] Manual interrupt requested");
       bargeInTriggeredRef.current = true;
       stopAgentPlayback();
       socketRef.current?.send(
@@ -242,7 +241,6 @@ export function useCallSession({ authToken, authTokenRef }: CallSessionIdentity)
     // Request feedback from backend.
     socketRef.current?.send(JSON.stringify({ type: MESSAGE_TYPES.CALL_END }));
     if (status === "connected") setGeneratingFeedback(true);
-    console.log("End call requested");
   }
 
   function resetCall() {
@@ -260,7 +258,6 @@ export function useCallSession({ authToken, authTokenRef }: CallSessionIdentity)
     clearCoachHint();
     setGeneratingFeedback(false);
     socketRef.current?.send(JSON.stringify({ type: MESSAGE_TYPES.CALL_RESET }));
-    console.log("Call reset");
   }
 
   function toggleAutoDifficulty() {
@@ -280,7 +277,7 @@ export function useCallSession({ authToken, authTokenRef }: CallSessionIdentity)
     successBanner,
     reconnectAttemptRef,
     reconnectAttempts,
-    // identity extras (trainer / organisation shown in the sidebar)
+    // identity extras (trainer / organization shown in the sidebar)
     trainerEmail,
     organizationName,
     // call

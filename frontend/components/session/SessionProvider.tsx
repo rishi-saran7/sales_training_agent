@@ -30,6 +30,8 @@ export interface SessionContextValue {
   /** `"unknown"` until the backend answers (and if it cannot be determined); never a guess. */
   role: Role
   organizationName: string
+  /** The trainee's trainer (shown in the sidebar on every page); "" for other roles or while unknown. */
+  trainerEmail: string
   /** True until the first role lookup for the current user settles. */
   roleLoading: boolean
   roleError: RoleError
@@ -114,6 +116,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [roleLoading, setRoleLoading] = useState(true)
   const [roleError, setRoleError] = useState<RoleError>("none")
   const [reloadKey, setReloadKey] = useState(0)
+  const [trainerEmail, setTrainerEmail] = useState("")
 
   // ── Supabase session ────────────────────────────────────────────────────────
   useEffect(() => {
@@ -187,6 +190,30 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
   }, [userId, reloadKey])
 
+  // ── Trainer shown in the sidebar: once per signed-in trainee ────────────────
+  // Previously only the call screen fetched this (on every mount and token refresh); now the sidebar has it on every
+  // page from this one request. The request is remembered per user so StrictMode's second effect run joins it.
+  const trainerRequestRef = useRef<string>("")
+  const currentUserRef = useRef<string>("")
+  currentUserRef.current = userId
+  useEffect(() => {
+    if (!userId) {
+      trainerRequestRef.current = ""
+      setTrainerEmail("")
+      return
+    }
+    if (role !== "trainee" || trainerRequestRef.current === userId) return
+    trainerRequestRef.current = userId
+    authFetch(authTokenRef.current, "/api/org/trainer")
+      .then((response) => (response.ok ? response.json() : null))
+      .then((payload) => {
+        if (currentUserRef.current === userId) setTrainerEmail(payload?.trainerEmail || "")
+      })
+      .catch(() => {
+        // The sidebar simply omits the trainer line; nothing else depends on it.
+      })
+  }, [userId, role])
+
   const refetchRole = useCallback(() => {
     setReloadKey((current) => current + 1)
   }, [])
@@ -200,11 +227,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       authLoading,
       role,
       organizationName,
+      trainerEmail,
       roleLoading,
       roleError,
       refetchRole,
     }),
-    [authToken, authEmail, userId, authLoading, role, organizationName, roleLoading, roleError, refetchRole]
+    [authToken, authEmail, userId, authLoading, role, organizationName, trainerEmail, roleLoading, roleError, refetchRole]
   )
 
   return <SessionContext.Provider value={value}>{children}</SessionContext.Provider>

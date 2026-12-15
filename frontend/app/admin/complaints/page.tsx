@@ -25,13 +25,12 @@ import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
-import { formatStatus } from "@/lib/format";
+import { formatDate, formatStatus } from "@/lib/format";
 import { STATUS_OPTIONS } from "@/lib/types";
 import type { Complaint, OrgOption } from "@/lib/types";
 import { cn } from "@/lib/utils";
-import { RATE_LIMIT_MESSAGE, authFetch } from "@/lib/api";
+import { API_BASE, RATE_LIMIT_MESSAGE, authFetch } from "@/lib/api";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:3001";
 
 const STATUS_TONE: Record<string, string> = {
   open: "text-status-open-fg",
@@ -39,10 +38,6 @@ const STATUS_TONE: Record<string, string> = {
   resolved: "text-status-resolved-fg",
   closed: "text-status-closed-fg",
 };
-
-function formatTimestamp(iso: string): string {
-  return new Date(iso).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
-}
 
 function AdminComplaintsContent({ session }: { session: GateSession }) {
   const { toast } = useToast();
@@ -193,7 +188,7 @@ function AdminComplaintsContent({ session }: { session: GateSession }) {
             <div className="grid min-w-0 gap-2 sm:w-60">
               <Label htmlFor="filter-org">Organization</Label>
               <NativeSelect id="filter-org" value={filterOrg} onChange={(e) => setFilterOrg(e.target.value)}>
-                <option value="">All Organizations</option>
+                <option value="">All organizations</option>
                 {orgs.map((o) => (
                   <option key={o.id} value={o.id}>
                     {o.name}
@@ -204,7 +199,7 @@ function AdminComplaintsContent({ session }: { session: GateSession }) {
             <div className="grid min-w-0 gap-2 sm:w-52">
               <Label htmlFor="filter-status">Status</Label>
               <NativeSelect id="filter-status" value={filterStatus} onChange={(e) => setFilterStatus(e.target.value)}>
-                <option value="">All Statuses</option>
+                <option value="">All statuses</option>
                 {STATUS_OPTIONS.map((s) => (
                   <option key={s} value={s}>
                     {formatStatus(s)}
@@ -276,7 +271,14 @@ function AdminComplaintsContent({ session }: { session: GateSession }) {
                 </div>
               ) : null}
               {complaints.length === 0 ? (
-                <EmptyState title="No complaints found" description="Nothing matches the current filters." />
+                <EmptyState
+                  title={filterOrg || filterStatus ? "No complaints match these filters" : "No complaints yet"}
+                  description={
+                    filterOrg || filterStatus
+                      ? "Try a different organization or status."
+                      : "Complaints filed by trainees and trainers will appear here."
+                  }
+                />
               ) : (
                 Object.entries(grouped).map(([orgName, orgComplaints], groupIndex) => (
                   <section key={orgName} aria-labelledby={`org-group-${groupIndex}`} className="space-y-3">
@@ -320,7 +322,7 @@ function AdminComplaintsContent({ session }: { session: GateSession }) {
 
                           <div className="flex flex-wrap items-center gap-2">
                             <time dateTime={c.created_at} className="mr-auto text-sm text-text-muted">
-                              {formatTimestamp(c.created_at)}
+                              {formatDate(c.created_at)}
                             </time>
 
                             {respondingId === c.id ? null : (
@@ -358,7 +360,7 @@ function AdminComplaintsContent({ session }: { session: GateSession }) {
                                 </Button>
                                 <Link href="/messages" className={buttonVariants({ size: "sm", variant: "ghost" })}>
                                   <MessageSquare aria-hidden="true" />
-                                  Open chat
+                                  Open messages
                                 </Link>
                               </>
                             )}
